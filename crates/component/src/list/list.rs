@@ -1337,7 +1337,7 @@ where
         let id = SharedString::from(format!("list-item-{}", ix));
 
         let total_items = self.rows_cache.items_count();
-        let position_in_set = position.map_or(ix.row, |position| position - 1);
+        let position_in_set = position.unwrap_or(ix.row + 1);
         let accessibility_label = self.delegate.item_accessibility_label(ix, cx);
 
         div()

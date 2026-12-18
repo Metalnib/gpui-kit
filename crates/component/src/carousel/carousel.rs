@@ -604,7 +604,7 @@ impl RenderOnce for CarouselItem {
             .role(Role::Group)
             .aria_label(label)
             .when_some(self.accessibility_id, |this, id| this.accessibility_id(id))
-            .aria_position_in_set(self.index)
+            .aria_position_in_set(self.index.saturating_add(1))
             .aria_size_of_set(count)
             .min_w_0()
             .min_h_0()

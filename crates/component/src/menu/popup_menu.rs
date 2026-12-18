@@ -15,7 +15,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, WeakEntity, Window, anchored, canvas, deferred, div,
     prelude::FluentBuilder, px, rems,
 };
-use gpui::{ClickEvent, KeyDownEvent, MouseDownEvent, OwnedMenuItem, Point, Subscription, Task};
+use gpui::{ClickEvent, KeyDownEvent, MenuItem, MouseDownEvent, Point, Subscription, Task};
 use gpui_base::{
     Align, LayoutDirection, LogicalStyledExt as _, Placement, Positioner, TestSupportExt as _,
 };
@@ -937,11 +937,11 @@ impl PopupMenu {
         cx: &mut Context<Self>,
     ) -> Self
     where
-        I: Into<OwnedMenuItem>,
+        I: Into<MenuItem>,
     {
         for item in items {
             match item.into() {
-                OwnedMenuItem::Action {
+                MenuItem::Action {
                     name,
                     action,
                     checked,
@@ -957,10 +957,10 @@ impl PopupMenu {
                             .checked(checked),
                     )
                 }
-                OwnedMenuItem::Separator => {
+                MenuItem::Separator => {
                     self = self.separator();
                 }
-                OwnedMenuItem::Submenu(submenu) => {
+                MenuItem::Submenu(submenu) => {
                     let disabled = submenu.disabled;
                     self = self.submenu(submenu.name, window, cx, move |menu, window, cx| {
                         menu.with_menu_items(submenu.items.clone(), window, cx)
@@ -969,7 +969,7 @@ impl PopupMenu {
                         self.menu_items.push(item.disabled(disabled));
                     }
                 }
-                OwnedMenuItem::SystemMenu(_) => {}
+                MenuItem::SystemMenu(_) => {}
             }
         }
 

@@ -133,7 +133,7 @@ impl RenderOnce for StepperItem {
             .id(("stepper-item", self.step))
             .test_support()
             .role(Role::ListItem)
-            .aria_position_in_set(self.step)
+            .aria_position_in_set(self.step.saturating_add(1))
             .when(self.total_items > 0, |this| {
                 this.aria_size_of_set(self.total_items)
             })

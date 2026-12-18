@@ -20,12 +20,10 @@ workspace = true
 [dependencies]
 anyhow = { workspace = true, optional = true }
 gpui = { workspace = true, optional = true }
-gpui-fast = { workspace = true, optional = true }
 log = { workspace = true, optional = true }
 
 [dev-dependencies]
 gpui_platform = { workspace = true, features = ["multithreaded", "x11"] }
-gpui-fast-platform = { workspace = true, features = ["multithreaded", "x11", "windows-manifest-provided-by-host"] }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 rust-embed = { version = "8.7.2", features = ["interpolate-folder-path", "include-exclude"], optional = true }
@@ -40,7 +38,7 @@ default = ["gpui-pre", "bundled"]
 # The default engine, Zed's GPUI through the `gpui-pre` crates. Turn default
 # features off and enable `gpui-fast` instead to build without it.
 gpui-pre = ["dep:gpui"]
-gpui-fast = ["dep:gpui-fast"]
+gpui-fast = []
 # The `Assets` and `AllAssets` sources and the `icon_assets!` macro. Without it,
 # the crate provides only `IconName` and `IconNamed`, with no icon data.
 bundled = [
