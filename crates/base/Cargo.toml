@@ -33,10 +33,10 @@ default = ["gpui-pre"]
 # The default engine, Zed's GPUI through the `gpui-pre` crates. Turn default
 # features off and enable `gpui-fast` instead to build without it.
 gpui-pre = ["dep:gpui"]
-gpui-fast = ["dep:gpui-fast"]
+gpui-fast = []
 decimal = ["dep:rust_decimal"]
-test-support = ["gpui?/test-support", "gpui-fast?/test-support", "dep:image"]
-inspector = ["gpui_macros/inspector", "gpui?/inspector", "gpui-fast?/inspector"]
+test-support = ["gpui?/test-support", "dep:image"]
+inspector = ["gpui_macros/inspector", "gpui?/inspector"]
 
 [dependencies]
 anyhow.workspace = true
@@ -44,7 +44,6 @@ aho-corasick = "1.1.3"
 data-url = "0.3"
 futures = "0.3"
 gpui = { workspace = true, optional = true }
-gpui-fast = { workspace = true, optional = true }
 # test_support uses only image buffers (RgbaImage, Frame), which need no codec. The
 # default formats would add an AV1 encoder (rav1e) to every test-support build.
 image = { version = "0.25", default-features = false, optional = true }
@@ -95,15 +94,14 @@ windows = { workspace = true, features = ["Win32_Foundation", "Win32_UI_WindowsA
 # gpui-fast-linux so Fast builds need only one ashpd. On gpui-pre, oo7 0.7.3
 # already pulls in 0.14 and gpui_platform_linux 0.3.0 still needs 0.13.
 # Both engines still use zbus 5 through accesskit_unix and atspi.
-ashpd = { version = "0.14", default-features = false, features = ["async-io", "settings"] }
+# vipera: 0.13, as the Metalnib/gpui build commit, so Linux builds one zbus (0.14 is zbus 6).
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "settings"] }
 
 [dev-dependencies]
 criterion = "0.8"
 gpui-base = { path = ".", features = ["test-support"] }
 gpui = { workspace = true, features = ["test-support", "bench-support"] }
-gpui-fast = { workspace = true, features = ["test-support", "bench-support"] }
 gpui_platform = { workspace = true, features = ["bench-support", "multithreaded", "x11"] }
-gpui-fast-platform = { workspace = true, features = ["bench-support", "multithreaded", "x11", "windows-manifest-provided-by-host"] }
 # Same minor version as `gpui`'s own, so the crate is shared instead of
 # compiled twice: the test-support image helpers build `Frame`s.
 image = "0.25"
