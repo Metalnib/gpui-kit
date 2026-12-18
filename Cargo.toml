@@ -63,15 +63,8 @@ gpui = { version = "=0.3.0" }
 gpui_platform = { package = "gpui_platform", version = "=0.3.0", default-features = false, features = ["font-kit", "wayland", "runtime_shaders"] }
 gpui_apple = { package = "gpui_platform_apple", version = "=0.3.0" }
 gpui_web = { package = "gpui_platform_web", version = "=0.3.0", default-features = false }
-# Fast is optional; existing crates select it through their gpui-fast feature.
-# Explicit package fields make Cargo use these dependency keys as Rust crate names;
-# the packages declare the same library names as the pre backend.
-# No `windows-manifest-provided-by-host` on gpui-fast-platform here: an app built on Fast alone needs
-# Fast to embed the Windows manifest (Common Controls v6, DPI awareness).
-# Crates turn it on from their `gpui-pre` feature, where official GPUI embeds it.
-gpui-fast = { package = "gpui-fast", version = "0.1.23" }
-gpui-fast-platform = { package = "gpui-fast-platform", version = "0.1.23", default-features = false, features = ["font-kit", "wayland", "runtime_shaders"] }
-gpui-fast-web = { package = "gpui-fast-web", version = "0.1.23", default-features = false }
+# vipera: no GPUI Fast here. It declares `links = "gpui"` as GPUI main does, so the two cannot share this workspace's lock;
+# the `gpui-fast` features stay, empty, so the crates' manifests keep their shape.
 # The Kit re-exports GPUI's macros from this snapshot instead of official
 # `gpui-macros`: its output names GPUI through the Kit (`::gpui_kit::`) when the
 # caller depends on gpui-kit, so `#[derive(Action)]`, `#[gpui_kit::test]` and the
@@ -162,14 +155,10 @@ taffy = { opt-level = 3 }
 ttf-parser = { opt-level = 3 }
 smol = { opt-level = 3 }
 gpui = { opt-level = 3 }
-gpui-fast = { opt-level = 3 }
-gpui-fast-platform = { opt-level = 3 }
 gpui_platform = { opt-level = 3 }
 # Screenshots and driver recordings swap every read-back pixel from BGRA.
 gpui_platform_apple = { opt-level = 3 }
-gpui-fast-apple = { opt-level = 3 }
 gpui_renderer_wgpu = { opt-level = 3 }
-gpui-fast-wgpu = { opt-level = 3 }
 # PNG encoding of screenshots filters and compresses every pixel.
 png = { opt-level = 3 }
 fdeflate = { opt-level = 3 }
@@ -205,3 +194,12 @@ consts = "consts"
 
 [workspace.metadata.cargo-machete]
 ignored = ["log", "anyhow", "serde"]
+
+# vipera: build on Zed's GPUI main through Metalnib/gpui's `vipera` branch, which still declares 0.3.0. Only this workspace
+# sees this table; an app that uses the kit patches the same crates itself.
+[patch.crates-io]
+gpui = { git = "https://github.com/Metalnib/gpui", rev = "373c4c2fc3c5d997e01a0270aa1d61ba193f609b" }
+gpui_platform = { git = "https://github.com/Metalnib/gpui", rev = "373c4c2fc3c5d997e01a0270aa1d61ba193f609b" }
+gpui_platform_apple = { git = "https://github.com/Metalnib/gpui", rev = "373c4c2fc3c5d997e01a0270aa1d61ba193f609b" }
+gpui_platform_web = { git = "https://github.com/Metalnib/gpui", rev = "373c4c2fc3c5d997e01a0270aa1d61ba193f609b" }
+gpui_sum_tree = { git = "https://github.com/Metalnib/gpui", rev = "373c4c2fc3c5d997e01a0270aa1d61ba193f609b" }

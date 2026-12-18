@@ -13,7 +13,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, WeakEntity, Window, anchored, canvas, deferred, div,
     prelude::FluentBuilder, px, rems,
 };
-use gpui::{ClickEvent, Half, MouseDownEvent, OwnedMenuItem, Point, Subscription};
+use gpui::{ClickEvent, Half, MenuItem, MouseDownEvent, Point, Subscription};
 use gpui_base::{LayoutDirection, LogicalStyledExt as _, TestSupportExt as _};
 
 use std::collections::HashSet;
@@ -888,11 +888,11 @@ impl PopupMenu {
         cx: &mut Context<Self>,
     ) -> Self
     where
-        I: Into<OwnedMenuItem>,
+        I: Into<MenuItem>,
     {
         for item in items {
             match item.into() {
-                OwnedMenuItem::Action {
+                MenuItem::Action {
                     name,
                     action,
                     checked,
@@ -908,15 +908,15 @@ impl PopupMenu {
                             .checked(checked),
                     )
                 }
-                OwnedMenuItem::Separator => {
+                MenuItem::Separator => {
                     self = self.separator();
                 }
-                OwnedMenuItem::Submenu(submenu) => {
+                MenuItem::Submenu(submenu) => {
                     self = self.submenu(submenu.name, window, cx, move |menu, window, cx| {
                         menu.with_menu_items(submenu.items.clone(), window, cx)
                     })
                 }
-                OwnedMenuItem::SystemMenu(_) => {}
+                MenuItem::SystemMenu(_) => {}
             }
         }
 

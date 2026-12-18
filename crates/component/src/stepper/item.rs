@@ -343,7 +343,8 @@ mod tests {
         let nodes = nodes.borrow();
         let (_, node) = &nodes[0];
         assert_eq!(node.role(), Role::ListItem);
-        assert_eq!(node.position_in_set(), Some(2));
+        // vipera: GPUI main hands AccessKit the zero-based index of the one-based position (#539).
+        assert_eq!(node.position_in_set(), Some(1));
         assert_eq!(node.size_of_set(), Some(3));
     }
 }

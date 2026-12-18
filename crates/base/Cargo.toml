@@ -29,10 +29,10 @@ default = ["gpui-pre"]
 # The default engine, Zed's GPUI through the `gpui-pre` crates. Turn default
 # features off and enable `gpui-fast` instead to build without it.
 gpui-pre = ["dep:gpui"]
-gpui-fast = ["dep:gpui-fast"]
+gpui-fast = []
 decimal = ["dep:rust_decimal"]
-test-support = ["gpui?/test-support", "gpui-fast?/test-support", "dep:image"]
-inspector = ["gpui_macros/inspector", "gpui?/inspector", "gpui-fast?/inspector"]
+test-support = ["gpui?/test-support", "dep:image"]
+inspector = ["gpui_macros/inspector", "gpui?/inspector"]
 
 [dependencies]
 anyhow.workspace = true
@@ -40,7 +40,6 @@ aho-corasick = "1.1.3"
 data-url = "0.3"
 futures = "0.3"
 gpui = { workspace = true, optional = true }
-gpui-fast = { workspace = true, optional = true }
 # test_support uses only image buffers (RgbaImage, Frame), which need no codec. The
 # default formats would add an AV1 encoder (rav1e) to every test-support build.
 image = { version = "0.25", default-features = false, optional = true }
@@ -94,9 +93,7 @@ ashpd = { version = "0.13", default-features = false, features = ["async-io", "s
 criterion = "0.8"
 gpui-base = { path = ".", features = ["test-support"] }
 gpui = { workspace = true, features = ["test-support", "bench-support"] }
-gpui-fast = { workspace = true, features = ["test-support", "bench-support"] }
 gpui_platform = { workspace = true, features = ["bench-support", "multithreaded", "x11"] }
-gpui-fast-platform = { workspace = true, features = ["bench-support", "multithreaded", "x11", "windows-manifest-provided-by-host"] }
 # Same minor version as `gpui`'s own, so the crate is shared instead of
 # compiled twice: the test-support image helpers build `Frame`s.
 image = "0.25"

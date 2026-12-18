@@ -1722,6 +1722,14 @@ mod tests {
             global_width > plain_width,
             "the app-level fallback binding should add a visible Kbd ({global_width:?} vs {plain_width:?})",
         );
+        // vipera: GPUI main hovers the probes drawn under the resting cursor, which hover-selects their rows.
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            state.update(cx, |state, cx| {
+                state.set_selected_index(Some(IndexPath::new(0)), window, cx)
+            })
+        });
+        events.borrow_mut().clear();
 
         cx.update(|window, cx| {
             state.update(cx, |state, cx| {
