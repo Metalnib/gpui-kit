@@ -42,6 +42,8 @@ struct MenuRow {
     bounds: Cell<Bounds<Pixels>>,
     click_to_open: bool,
     click_to_toggle: bool,
+    /// Set on the row of a group header with a fold control: whether the group is open.
+    fold: Option<bool>,
     handler: ItemClick,
 }
 
@@ -197,6 +199,19 @@ fn navigate_menu(
     let open_key = if rtl { "left" } else { "right" };
     let close_key = if rtl { "right" } else { "left" };
     let key = event.keystroke.key.as_str();
+    // A header folds with the arrow a tree's branch answers to: the one toward the other state.
+    if let Some(open) = row.fold
+        && key == if open { close_key } else { open_key }
+    {
+        window.prevent_default();
+        cx.stop_propagation();
+        let click = ClickEvent::Keyboard(KeyboardClickEvent {
+            button: KeyboardButton::Enter,
+            bounds: row.bounds.get(),
+        });
+        row.activate(&click, window, cx);
+        return;
+    }
     let target = match key {
         "up" | "down" | "home" | "end" => {
             // The enabled rows of every menu in the sidebar, or of this menu
@@ -279,6 +294,115 @@ fn navigate_menu(
     cx.stop_propagation();
     if let Some(target) = target {
         remember_item(focus, &rows[target].id, cx);
+    }
+}
+
+/// A [`super::SidebarGroup`] header with a fold control, as a stop of the sidebar's keyboard: a menu of one row. The
+/// arrows reach it and leave it as they do a menu's rows, and Enter, Space and the arrow toward the other state fold
+/// the group.
+#[derive(Clone)]
+pub(super) struct HeaderStop {
+    focus: Entity<MenuFocus>,
+    handle: FocusHandle,
+    rows: Rc<[Rc<MenuRow>]>,
+    sidebar: Option<Rc<SidebarKeyboard>>,
+    focused: bool,
+}
+
+impl HeaderStop {
+    /// Join the sidebar being drawn with the header named `id`; `open` is where its group stands.
+    pub(super) fn join(
+        id: ElementId,
+        open: bool,
+        on_toggle: Rc<dyn Fn(&mut Window, &mut App)>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        let focus = window.use_keyed_state(
+            ElementId::NamedChild(id.clone().into(), "keyboard-focus".into()),
+            cx,
+            |_, cx| MenuFocus {
+                handle: cx.focus_handle(),
+                item: None,
+                revealed_item: RefCell::new(None),
+            },
+        );
+        let rows: Rc<[Rc<MenuRow>]> = vec![Rc::new(MenuRow {
+            id,
+            parent: None,
+            active: false,
+            disabled: false,
+            expanded: false,
+            collapsed: false,
+            submenu: None,
+            bounds: Cell::default(),
+            click_to_open: false,
+            click_to_toggle: false,
+            fold: Some(open),
+            handler: Rc::new(move |_, window, cx| on_toggle(window, cx)),
+        })]
+        .into();
+        let handle = focus.read(cx).handle.clone();
+        let focused = handle.is_focused(window);
+        // Outside a sidebar the header is a stop of its own.
+        let sidebar = SidebarKeyboard::join();
+        let tab_stop = sidebar.as_ref().is_none_or(|(sidebar, key)| {
+            sidebar
+                .menus
+                .borrow_mut()
+                .insert(*key, (focus.clone(), rows.clone()));
+            if focused {
+                sidebar.current.set(Some(*key));
+            }
+            sidebar.take_tab_stop(*key, window, cx)
+        });
+        if !focused {
+            focus.read(cx).revealed_item.take();
+        }
+        Self {
+            handle: handle.tab_stop(tab_stop),
+            focus,
+            rows,
+            sidebar: sidebar.map(|(sidebar, _)| sidebar),
+            focused,
+        }
+    }
+
+    /// Make `button`, the header's fold control, take the keyboard focus and answer to the keys.
+    pub(super) fn track<E>(&self, button: E, window: &Window, cx: &App) -> E
+    where
+        E: gpui::InteractiveElement + gpui::ParentElement + Styled + FluentBuilder,
+    {
+        let (focus, rows, sidebar) = (self.focus.clone(), self.rows.clone(), self.sidebar.clone());
+        button
+            .track_focus(&self.handle)
+            .on_key_down(move |event, window, cx| {
+                navigate_menu(event, &focus, &rows, 0, sidebar.as_deref(), window, cx);
+            })
+            .when(self.focused && window.last_input_was_keyboard(), |this| {
+                this.focus_ring_style(window, cx)
+            })
+    }
+
+    /// Where the header's fold control was drawn, and a reveal of it when the keyboard has just reached it.
+    pub(super) fn prepainted(
+        &self,
+    ) -> impl Fn(Vec<Bounds<Pixels>>, &mut Window, &mut App) + 'static {
+        let (focus, row, focused) = (self.focus.clone(), self.rows[0].clone(), self.focused);
+        move |bounds, window, cx| {
+            let Some(&bounds) = bounds.first() else {
+                return;
+            };
+            row.bounds.set(bounds);
+            if focused && window.last_input_was_keyboard() {
+                let mut revealed = focus.read(cx).revealed_item.borrow_mut();
+                if revealed.as_ref() != Some(&row.id) {
+                    *revealed = Some(row.id.clone());
+                    // Reveal a new keyboard target without snapping back after scrolling.
+                    window.request_autoscroll(bounds);
+                }
+            }
+        }
     }
 }
 
@@ -701,6 +825,7 @@ impl SidebarMenuItem {
             bounds: Cell::default(),
             click_to_open: self.click_to_open,
             click_to_toggle: self.click_to_toggle,
+            fold: None,
             handler: self.handler.clone(),
         });
         let index = rows.len();
