@@ -945,6 +945,7 @@ impl NotificationList {
             title,
             body,
             actions: Vec::new(),
+            sound: None,
         });
     }
 
