@@ -157,6 +157,17 @@ pub trait TableDelegate: Sized + 'static {
         menu
     }
 
+    /// Whether the row is selected, for an application that keeps a selection
+    /// of its own (several rows, by key).
+    ///
+    /// It drives the selected background, the row's border and its accessibility
+    /// `selected` state; the row the table itself has selected stays the
+    /// focused node for assistive technology. Returns `None` by default, which
+    /// keeps the table's own selection (multiple selection included).
+    fn is_row_selected(&self, row_ix: usize, cx: &App) -> Option<bool> {
+        None
+    }
+
     /// Render cell at the given row and column.
     fn render_td(
         &mut self,

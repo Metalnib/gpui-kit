@@ -3598,13 +3598,17 @@ where
         let is_stripe_row = self.options.stripe && row_ix % 2 != 0;
         // Outside row mode no row is selected, so a selected cell or column
         // never highlights its row.
-        let is_selected = self.is_row_selected(row_ix, cx);
+        let is_own_selected = self.is_row_selected(row_ix, cx);
+        let is_selected = self
+            .delegate
+            .is_row_selected(row_ix, cx)
+            .unwrap_or(is_own_selected);
         // The lead of a multiple selection takes the keyboard focus, selected
-        // or not; a single selection is its own lead.
+        // or not; a single selection is its own lead, whatever the delegate paints.
         let is_lead = if self.is_multiple() {
             self.selection_mode.is_row() && self.selected_row == Some(row_ix)
         } else {
-            is_selected
+            is_own_selected
         };
         let row_height = self.options.size.table_row_height();
         let is_last_row = row_ix + 1 == rows_count;
@@ -3697,7 +3701,7 @@ where
                 self.is_multiple()
                     && is_lead
                     && self.right_clicked_row != Some(row_ix)
-                    && !(is_selected
+                    && !(is_own_selected
                         && self
                             .selection
                             .selected_count(&TableRows::new(&self.delegate, cx))
@@ -3941,7 +3945,10 @@ where
                 stripe: cx.theme().tokens.table_even,
                 rule: cx.theme().table_row_border,
                 first_row: frozen_rows,
-                last_row_has_rule: self.is_row_selected(last_ix, cx)
+                last_row_has_rule: self
+                    .delegate
+                    .is_row_selected(last_ix, cx)
+                    .unwrap_or_else(|| self.is_row_selected(last_ix, cx))
                     || self.right_clicked_row == Some(last_ix),
             }
         });
@@ -6163,6 +6170,76 @@ mod tests {
                 table.read_with(cx, |table, cx| table.selected_row_count(cx)),
                 1001
             );
+        }
+
+        /// Names a few rows with its own answer to `is_row_selected` and leaves the rest to the table.
+        struct OwnSelection(Vec<(usize, bool)>);
+
+        impl TableDelegate for OwnSelection {
+            fn columns_count(&self, _: &App) -> usize {
+                1
+            }
+            fn rows_count(&self, _: &App) -> usize {
+                6
+            }
+            fn column(&self, _: usize, _: &App) -> Column {
+                Column::new("id", "Id")
+            }
+            fn row_key(&self, row_ix: usize, _: &App) -> Option<SelectionKey> {
+                Some(SelectionKey::from(row_ix as u64))
+            }
+            fn is_row_selected(&self, row_ix: usize, _: &App) -> Option<bool> {
+                self.0
+                    .iter()
+                    .find(|(row, _)| *row == row_ix)
+                    .map(|(_, selected)| *selected)
+            }
+            fn render_td(
+                &mut self,
+                _: usize,
+                _: usize,
+                _: &mut Window,
+                _: &mut Context<TableState<Self>>,
+            ) -> impl IntoElement {
+                div()
+            }
+        }
+
+        struct OwnSelectionTable(Entity<TableState<OwnSelection>>);
+
+        impl Render for OwnSelectionTable {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().w(px(400.)).h(px(300.)).child(DataTable::new(&self.0))
+            }
+        }
+
+        #[cfg(feature = "test-support")]
+        #[gpui::test]
+        fn the_delegate_decides_which_rows_paint_selected_and_the_table_answers_for_the_rest(
+            cx: &mut TestAppContext,
+        ) {
+            cx.update(crate::init);
+            let (_, cx) = cx.add_window_view(|window, cx| {
+                OwnSelectionTable(cx.new(|cx| {
+                    let delegate = OwnSelection(vec![(3, true), (4, false)]);
+                    let mut state = TableState::new(delegate, window, cx).multiple(true);
+                    state.set_selected_rows([0, 2, 4], cx);
+                    state
+                }))
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let painted = cx.update(|window, _| {
+                (0..6usize)
+                    .map(|row_ix| {
+                        gpui_base::test_support::find(window, &[], &("row", row_ix).into())
+                            .expect("the row is painted")
+                            .selected()
+                    })
+                    .collect::<Vec<_>>()
+            });
+            // Rows 0 and 2 are the table's (multiple selection included); the delegate adds row 3
+            // and takes row 4 away.
+            assert_eq!(painted, [true, false, true, true, false, false].map(Some));
         }
 
         #[gpui::test]
