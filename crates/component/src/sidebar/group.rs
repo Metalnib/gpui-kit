@@ -1,12 +1,12 @@
 use std::rc::Rc;
 
-use crate::{ActiveTheme, Collapsible, h_flex, sidebar::SidebarItem, v_flex};
+use crate::{ActiveTheme, Collapsible, Icon, IconName, h_flex, sidebar::SidebarItem, v_flex};
 use gpui::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement, Role,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _,
 };
-use gpui_base::{LogicalStyledExt as _, TestSupportExt as _};
+use gpui_base::{LayoutDirection, LogicalStyledExt as _, TestSupportExt as _};
 
 /// A group of items in the [`super::Sidebar`].
 #[derive(Clone)]
@@ -15,6 +15,15 @@ pub struct SidebarGroup<E: SidebarItem + 'static> {
     suffix: Option<Rc<dyn Fn(&mut Window, &mut App) -> AnyElement + 'static>>,
     collapsed: bool,
     children: Vec<E>,
+    disclosure: Option<Disclosure>,
+    summary: Option<SharedString>,
+}
+
+/// The header's fold control: where the group stands and what a click does.
+#[derive(Clone)]
+struct Disclosure {
+    open: bool,
+    on_toggle: Rc<dyn Fn(&mut Window, &mut App)>,
 }
 
 impl<E: SidebarItem> SidebarGroup<E> {
@@ -25,7 +34,31 @@ impl<E: SidebarItem> SidebarGroup<E> {
             suffix: None,
             collapsed: false,
             children: Vec::new(),
+            disclosure: None,
+            summary: None,
         }
+    }
+
+    /// Makes the header a button that folds the group: `open` is where it stands and `on_toggle` runs when it is
+    /// pressed. The caller drops the children of a folded group. This is not the icon-rail [`Collapsible`] state.
+    pub fn disclosure(
+        mut self,
+        open: bool,
+        on_toggle: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.disclosure = Some(Disclosure {
+            open,
+            on_toggle: Rc::new(on_toggle),
+        });
+        self
+    }
+
+    /// Dimmed text after the label of a [`Self::disclosure`] header, shortened to fit. It is the header button's
+    /// accessible value: what a folded group holds.
+    pub fn summary(mut self, summary: impl Into<SharedString>) -> Self {
+        let summary = summary.into();
+        self.summary = (!summary.is_empty()).then_some(summary);
+        self
     }
 
     /// Set content to show at the end of the group's header, such as a button
@@ -97,8 +130,76 @@ impl<E: SidebarItem> SidebarItem for SidebarGroup<E> {
                         .text_xs()
                         .text_color(cx.theme().sidebar_foreground.opacity(0.7))
                         .h_8()
-                        .map(|this| match self.suffix {
-                            Some(suffix) => this
+                        .map(|this| match (self.disclosure, self.suffix) {
+                            // The suffix stays outside the button: a control inside a control is not one for a
+                            // screen reader, and a press on the suffix must not fold the group.
+                            (Some(Disclosure { open, on_toggle }), suffix) => this
+                                .gap_2()
+                                .child(
+                                    h_flex()
+                                        .id(format!("{id}-header"))
+                                        .test_support()
+                                        .flex_row_dir(cx)
+                                        .flex_1()
+                                        .min_w_0()
+                                        .h_full()
+                                        .gap_x_1()
+                                        .rounded(cx.theme().radius)
+                                        .role(Role::Button)
+                                        .aria_label(self.label.clone())
+                                        .aria_expanded(open)
+                                        .when_some(self.summary.clone(), |this, summary| {
+                                            this.aria_value(summary)
+                                        })
+                                        .cursor_pointer()
+                                        .hover(|this| {
+                                            this.text_color(cx.theme().sidebar_foreground)
+                                        })
+                                        .child(
+                                            Icon::new(
+                                                match (open, LayoutDirection::global(cx).is_rtl()) {
+                                                    (true, _) => IconName::ChevronDown,
+                                                    (false, false) => IconName::ChevronRight,
+                                                    (false, true) => IconName::ChevronLeft,
+                                                },
+                                            )
+                                            .size_3()
+                                            .flex_shrink_0(),
+                                        )
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .overflow_hidden()
+                                                .whitespace_nowrap()
+                                                .text_ellipsis()
+                                                .child(self.label),
+                                        )
+                                        .when_some(self.summary, |this, summary| {
+                                            this.child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .overflow_hidden()
+                                                    .whitespace_nowrap()
+                                                    .text_ellipsis()
+                                                    .text_end(cx)
+                                                    .text_color(
+                                                        cx.theme().sidebar_foreground.opacity(0.5),
+                                                    )
+                                                    .child(summary),
+                                            )
+                                        })
+                                        .on_click(move |_, window, cx| on_toggle(window, cx)),
+                                )
+                                .when_some(suffix, |this, suffix| {
+                                    this.child(
+                                        h_flex()
+                                            .flex_shrink_0()
+                                            .items_center()
+                                            .child(suffix(window, cx)),
+                                    )
+                                }),
+                            (None, Some(suffix)) => this
                                 .gap_2()
                                 .justify_between()
                                 .child(
@@ -116,7 +217,7 @@ impl<E: SidebarItem> SidebarItem for SidebarGroup<E> {
                                         .items_center()
                                         .child(suffix(window, cx)),
                                 ),
-                            None => this.child(self.label),
+                            (None, None) => this.child(self.label),
                         }),
                 )
             })
@@ -198,5 +299,73 @@ mod tests {
                 assert_eq!(group.label(), Some("A project name long enough to shorten"));
             });
         }
+    }
+
+    /// A header with the fold control, and a suffix that must stay out of it.
+    struct FoldHarness {
+        open: bool,
+        toggles: std::rc::Rc<std::cell::Cell<usize>>,
+    }
+
+    impl Render for FoldHarness {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let toggles = self.toggles.clone();
+            div().w(px(240.)).child(
+                SidebarGroup::<SidebarMenu>::new("Servers")
+                    .disclosure(self.open, move |_, _| toggles.set(toggles.get() + 1))
+                    .summary(
+                        "A long summary of what the folded group holds, which has to be shortened",
+                    )
+                    .suffix(|_, _| div().debug_selector(|| "fold-suffix".into()).size(px(16.)))
+                    .render("fold", window, cx),
+            )
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    #[gpui::test]
+    fn a_disclosure_header_folds_on_a_press_and_says_where_it_stands(cx: &mut TestAppContext) {
+        use gpui_base::test_support::find;
+
+        cx.update(crate::init);
+        let toggles = std::rc::Rc::new(std::cell::Cell::new(0));
+        let (_, cx) = cx.add_window_view({
+            let toggles = toggles.clone();
+            move |_, _| FoldHarness {
+                open: false,
+                toggles,
+            }
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let header = cx.update(|window, _| {
+            let header = find(window, &[], &"fold-header".into()).expect("the header is drawn");
+            assert_eq!(header.role(), Some(Role::Button));
+            assert_eq!(header.label(), Some("Servers"));
+            assert_eq!(header.expanded(), Some(false));
+            assert!(
+                header
+                    .value()
+                    .is_some_and(|value| value.starts_with("A long summary"))
+            );
+            header.bounds()
+        });
+        let suffix = cx.debug_bounds("fold-suffix").expect("the suffix is drawn");
+        assert!(
+            suffix.left() >= header.right(),
+            "the suffix sits beside the button, not inside it: {suffix:?} {header:?}"
+        );
+        assert!(
+            suffix.right() <= px(240.),
+            "a long summary does not push the suffix out: {suffix:?}"
+        );
+
+        cx.simulate_click(suffix.center(), Default::default());
+        assert_eq!(
+            toggles.get(),
+            0,
+            "a press on the suffix is not a press on the header"
+        );
+        cx.simulate_click(header.center(), Default::default());
+        assert_eq!(toggles.get(), 1);
     }
 }
