@@ -144,6 +144,19 @@ pub trait TableDelegate: Sized + 'static {
         div().id(("row", row_ix))
     }
 
+    /// Fill the menu a right-click on the header row opens: any header cell,
+    /// its padding and the empty area after the last column.
+    ///
+    /// An empty menu opens nothing, which is the default.
+    fn header_context_menu(
+        &mut self,
+        menu: PopupMenu,
+        window: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> PopupMenu {
+        menu
+    }
+
     /// Render the context menu for the row at the given row index.
     fn context_menu(
         &mut self,

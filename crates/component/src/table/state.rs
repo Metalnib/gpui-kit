@@ -2689,6 +2689,7 @@ where
         let mut header = self.delegate_mut().render_header(window, cx);
         let style = header.style().clone();
         let layout = self.header_layout.clone();
+        let view = cx.entity();
 
         // Which header part sits at each top corner, to round it along with
         // the bordered table (see `header_corner_radius`).
@@ -2823,6 +2824,11 @@ where
                     window,
                     cx,
                 ))
+            })
+            .context_menu(move |menu, window, cx: &mut Context<PopupMenu>| {
+                view.update(cx, |table, cx| {
+                    table.delegate_mut().header_context_menu(menu, window, cx)
+                })
             })
     }
 
@@ -4094,6 +4100,119 @@ mod tests {
                 ("Column 1".to_owned(), None)
             ]
         );
+    }
+
+    gpui::actions!(table_test, [Noop]);
+
+    /// Counts how often each context menu was asked for, and offers one item.
+    #[derive(Default)]
+    struct MenusDelegate {
+        header: usize,
+        row: usize,
+    }
+
+    impl TableDelegate for MenusDelegate {
+        fn columns_count(&self, _: &App) -> usize {
+            2
+        }
+
+        fn rows_count(&self, _: &App) -> usize {
+            3
+        }
+
+        fn column(&self, col_ix: usize, _: &App) -> Column {
+            Column::new(format!("c{col_ix}"), format!("Column {col_ix}")).width(px(100.))
+        }
+
+        fn header_context_menu(
+            &mut self,
+            menu: PopupMenu,
+            _: &mut Window,
+            _: &mut Context<TableState<Self>>,
+        ) -> PopupMenu {
+            self.header += 1;
+            menu.menu("Columns", Box::new(Noop))
+        }
+
+        fn context_menu(
+            &mut self,
+            _: usize,
+            menu: PopupMenu,
+            _: &mut Window,
+            _: &mut Context<TableState<Self>>,
+        ) -> PopupMenu {
+            self.row += 1;
+            menu.menu("Open", Box::new(Noop))
+        }
+
+        fn render_td(
+            &mut self,
+            _: usize,
+            _: usize,
+            _: &mut Window,
+            _: &mut Context<TableState<Self>>,
+        ) -> impl IntoElement {
+            div()
+        }
+    }
+
+    struct MenusTable(Entity<TableState<MenusDelegate>>);
+
+    impl Render for MenusTable {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().w(px(300.)).h(px(200.)).child(DataTable::new(&self.0))
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    #[gpui::test]
+    fn a_right_click_on_the_header_opens_the_header_menu_and_not_a_rows(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            MenusTable(cx.new(|cx| TableState::new(MenusDelegate::default(), window, cx)))
+        });
+        let state = view.read_with(cx, |view, _| view.0.clone());
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        let right_click = |cx: &mut gpui::VisualTestContext, at| {
+            cx.simulate_event(gpui::MouseDownEvent {
+                button: gpui::MouseButton::Right,
+                position: at,
+                modifiers: Default::default(),
+                click_count: 1,
+                first_mouse: false,
+            });
+            cx.run_until_parked();
+            draw(cx);
+        };
+        draw(cx);
+        let header = state
+            .read_with(cx, |state, _| state.col_groups[1].bounds)
+            .center();
+        // The empty area after the last column is part of the header row too.
+        let past_last_column = gpui::point(px(290.), header.y);
+        right_click(cx, header);
+        state.read_with(cx, |state, _| {
+            assert_eq!((state.delegate.header, state.delegate.row), (1, 0))
+        });
+        cx.simulate_keystrokes("escape");
+        right_click(cx, past_last_column);
+        state.read_with(cx, |state, _| {
+            assert_eq!((state.delegate.header, state.delegate.row), (2, 0))
+        });
+        cx.simulate_keystrokes("escape");
+
+        let row = cx.update(|window, _| {
+            gpui_base::test_support::find(window, &[], &("row", 0usize).into())
+                .unwrap()
+                .bounds()
+                .center()
+        });
+        right_click(cx, row);
+        state.read_with(cx, |state, _| {
+            assert_eq!((state.delegate.header, state.delegate.row), (2, 1))
+        });
     }
 
     struct WidthsDelegate;
