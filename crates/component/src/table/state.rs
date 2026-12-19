@@ -2508,7 +2508,7 @@ where
 
     fn render_cell(
         &self,
-        _row_ix: Option<usize>,
+        row_ix: Option<usize>,
         col_ix: usize,
         _window: &mut Window,
         cx: &mut Context<Self>,
@@ -2527,6 +2527,8 @@ where
             .flex_shrink_0()
             .overflow_hidden()
             .whitespace_nowrap()
+            // A body cell centres its content at any row height, as the header does; the content ellipsizes.
+            .when(row_ix.is_some(), |this| this.flex().items_center())
             .table_cell_size(self.options.size)
             // Text alignment is inherited, so this aligns the header name and
             // the delegate's cell text without changing how cells lay out.
@@ -3848,17 +3850,18 @@ where
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        // Fills the centred cell's width, so a text too long for the column ends in an ellipsis instead of a cut.
+        let fill = || div().flex_1().min_w_0().truncate();
         if !crate::measure_enable() {
-            return self
-                .delegate
-                .render_td(row_ix, col_ix, window, cx)
+            return fill()
+                .child(self.delegate.render_td(row_ix, col_ix, window, cx))
                 .into_any_element();
         }
 
         let start = std::time::Instant::now();
         let el = self.delegate.render_td(row_ix, col_ix, window, cx);
         self._measure.push(start.elapsed());
-        el.into_any_element()
+        fill().child(el).into_any_element()
     }
 
     fn measure(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
@@ -5104,6 +5107,91 @@ mod tests {
         let fills = selected_fill(cx);
         assert!(fills.contains(&rgb(0x999999).into()), "{fills:?}");
         assert!(!fills.contains(&rgb(0x336699).into()));
+    }
+
+    /// One row of a short fixed-height cell and a cell too long for its column.
+    struct CellsDelegate;
+
+    impl TableDelegate for CellsDelegate {
+        fn columns_count(&self, _: &App) -> usize {
+            2
+        }
+
+        fn rows_count(&self, _: &App) -> usize {
+            1
+        }
+
+        fn column(&self, col_ix: usize, _: &App) -> Column {
+            Column::new(format!("c{col_ix}"), format!("Column {col_ix}")).width(px(100.))
+        }
+
+        fn render_tr(
+            &mut self,
+            row_ix: usize,
+            _: &mut Window,
+            _: &mut Context<TableState<Self>>,
+        ) -> Stateful<Div> {
+            div()
+                .id(("row", row_ix))
+                .debug_selector(|| "cells-row".into())
+        }
+
+        fn render_td(
+            &mut self,
+            _: usize,
+            col_ix: usize,
+            _: &mut Window,
+            _: &mut Context<TableState<Self>>,
+        ) -> impl IntoElement {
+            if col_ix == 0 {
+                div()
+                    .size(px(10.))
+                    .debug_selector(|| "short-cell".into())
+                    .into_any_element()
+            } else {
+                div()
+                    .debug_selector(|| "long-cell".into())
+                    .child("A label far too long to fit a column one hundred pixels wide")
+                    .into_any_element()
+            }
+        }
+    }
+
+    struct CellsTable(Entity<TableState<CellsDelegate>>);
+
+    impl Render for CellsTable {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().w(px(300.)).h(px(200.)).child(DataTable::new(&self.0))
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    #[gpui::test]
+    fn a_body_cell_is_centred_in_its_row_and_kept_inside_its_column(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            CellsTable(cx.new(|cx| TableState::new(CellsDelegate, window, cx)))
+        });
+        let state = view.read_with(cx, |view, _| view.0.clone());
+        for _ in 0..2 {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        let row = cx.debug_bounds("cells-row").expect("the row is drawn");
+        let short = cx
+            .debug_bounds("short-cell")
+            .expect("the short cell is drawn");
+        assert!(
+            (short.center().y - row.center().y).abs() < px(1.),
+            "a short cell sits in the middle of its row: {short:?} in {row:?}"
+        );
+        let column = state.read_with(cx, |state, _| state.col_groups[1].bounds);
+        let long = cx
+            .debug_bounds("long-cell")
+            .expect("the long cell is drawn");
+        assert!(
+            long.right() <= column.right(),
+            "a long cell stops at its column: {long:?} in {column:?}"
+        );
     }
 
     struct StripedTable(Entity<TableState<ThreeRowsDelegate>>, Pixels);
