@@ -181,9 +181,9 @@ pub use reduce_motion::{
 #[doc(hidden)]
 pub use resizable::PANEL_MIN_SIZE;
 pub use resizable::{
-    HandleEdge, ResizablePanel, ResizablePanelEvent, ResizablePanelGroup, ResizableState,
-    ResizeHandle, ResizeHandleContext, ResizeHandleRenderer, ResizeHandleState, h_resizable,
-    resizable_panel, resize_handle, v_resizable,
+    HandleEdge, HandleStepper, ResizablePanel, ResizablePanelEvent, ResizablePanelGroup,
+    ResizableState, ResizeHandle, ResizeHandleContext, ResizeHandleRenderer, ResizeHandleState,
+    h_resizable, resizable_panel, resize_handle, v_resizable,
 };
 pub use root::{Root, RootPlugin};
 pub use scroll_bounce::{ScrollBounce, ScrollBounceMotion};
