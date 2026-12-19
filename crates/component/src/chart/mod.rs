@@ -991,8 +991,10 @@ mod tests {
             }
         }
 
+        cx.update(crate::init);
+        // The font probes run once `init`'s update is done and rebuild the Base theme if one changed a font.
+        cx.run_until_parked();
         cx.update(|cx| {
-            crate::init(cx);
             gpui_base::Theme::global_mut(cx).plot = gpui_base::PlotTheme::new().with_motion(
                 gpui_base::PlotMotion::default().with_appear(
                     gpui_base::motion::Transition::new(Duration::from_millis(400))
