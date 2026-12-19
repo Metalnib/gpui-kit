@@ -1,6 +1,10 @@
 use std::rc::Rc;
 
-use crate::{ActiveTheme, Collapsible, Icon, IconName, h_flex, sidebar::SidebarItem, v_flex};
+use crate::{
+    ActiveTheme, Collapsible, Icon, IconName, h_flex,
+    sidebar::{SidebarItem, menu::HeaderStop},
+    v_flex,
+};
 use gpui::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement, Role,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
@@ -134,72 +138,79 @@ impl<E: SidebarItem> SidebarItem for SidebarGroup<E> {
                         .map(|this| match (self.disclosure, self.suffix) {
                             // The suffix stays outside the button: a control inside a control is not one for a
                             // screen reader, and a press on the suffix must not fold the group.
-                            (Some(Disclosure { open, on_toggle }), suffix) => this
-                                .gap_2()
-                                .child(
-                                    h_flex()
-                                        .id(format!("{id}-header"))
-                                        .test_support()
-                                        .flex_row_dir(cx)
-                                        .flex_1()
-                                        .min_w_0()
-                                        .h_full()
-                                        .gap_x_1()
-                                        .rounded(cx.theme().radius)
-                                        .role(Role::Button)
-                                        .aria_label(self.label.clone())
-                                        .aria_expanded(open)
-                                        .when_some(self.summary.clone(), |this, summary| {
-                                            this.aria_value(summary)
-                                        })
-                                        .cursor_pointer()
-                                        .hover(|this| {
-                                            this.text_color(cx.theme().sidebar_foreground)
-                                        })
-                                        .child(
-                                            Icon::new(
-                                                match (open, LayoutDirection::global(cx).is_rtl()) {
-                                                    (true, _) => IconName::ChevronDown,
-                                                    (false, false) => IconName::ChevronRight,
-                                                    (false, true) => IconName::ChevronLeft,
-                                                },
-                                            )
-                                            .size_3()
-                                            .flex_shrink_0(),
+                            (Some(Disclosure { open, on_toggle }), suffix) => {
+                                let header_id = ElementId::from(format!("{id}-header"));
+                                let stop = HeaderStop::join(
+                                    header_id.clone(),
+                                    open,
+                                    on_toggle.clone(),
+                                    window,
+                                    cx,
+                                );
+                                let button = h_flex()
+                                    .id(header_id)
+                                    .test_support()
+                                    .flex_row_dir(cx)
+                                    .flex_1()
+                                    .min_w_0()
+                                    .h_full()
+                                    .gap_x_1()
+                                    .rounded(cx.theme().radius)
+                                    .role(Role::Button)
+                                    .aria_label(self.label.clone())
+                                    .aria_expanded(open)
+                                    .when_some(self.summary.clone(), |this, summary| {
+                                        this.aria_value(summary)
+                                    })
+                                    .cursor_pointer()
+                                    .hover(|this| this.text_color(cx.theme().sidebar_foreground))
+                                    .child(
+                                        Icon::new(
+                                            match (open, LayoutDirection::global(cx).is_rtl()) {
+                                                (true, _) => IconName::ChevronDown,
+                                                (false, false) => IconName::ChevronRight,
+                                                (false, true) => IconName::ChevronLeft,
+                                            },
                                         )
-                                        .child(
+                                        .size_3()
+                                        .flex_shrink_0(),
+                                    )
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .text_ellipsis()
+                                            .child(self.label),
+                                    )
+                                    .when_some(self.summary, |this, summary| {
+                                        this.child(
                                             div()
+                                                .flex_1()
                                                 .min_w_0()
                                                 .overflow_hidden()
                                                 .whitespace_nowrap()
                                                 .text_ellipsis()
-                                                .child(self.label),
+                                                .text_end(cx)
+                                                .text_color(
+                                                    cx.theme().sidebar_foreground.opacity(0.5),
+                                                )
+                                                .child(summary),
                                         )
-                                        .when_some(self.summary, |this, summary| {
-                                            this.child(
-                                                div()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .overflow_hidden()
-                                                    .whitespace_nowrap()
-                                                    .text_ellipsis()
-                                                    .text_end(cx)
-                                                    .text_color(
-                                                        cx.theme().sidebar_foreground.opacity(0.5),
-                                                    )
-                                                    .child(summary),
-                                            )
-                                        })
-                                        .on_click(move |_, window, cx| on_toggle(window, cx)),
-                                )
-                                .when_some(suffix, |this, suffix| {
-                                    this.child(
-                                        h_flex()
-                                            .flex_shrink_0()
-                                            .items_center()
-                                            .child(suffix(window, cx)),
-                                    )
-                                }),
+                                    })
+                                    .on_click(move |_, window, cx| on_toggle(window, cx));
+                                this.gap_2()
+                                    .on_children_prepainted(stop.prepainted())
+                                    .child(stop.track(button, window, cx))
+                                    .when_some(suffix, |this, suffix| {
+                                        this.child(
+                                            h_flex()
+                                                .flex_shrink_0()
+                                                .items_center()
+                                                .child(suffix(window, cx)),
+                                        )
+                                    })
+                            }
                             (None, Some(suffix)) => this
                                 .gap_2()
                                 .justify_between()
@@ -368,5 +379,68 @@ mod tests {
         );
         cx.simulate_click(header.center(), Default::default());
         assert_eq!(toggles.get(), 1);
+    }
+
+    /// Two groups with fold controls, the first open over a menu and the second folded.
+    struct StopsHarness {
+        toggles: [std::rc::Rc<std::cell::Cell<usize>>; 2],
+    }
+
+    impl Render for StopsHarness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let [first, second] = self.toggles.clone();
+            div().w(px(240.)).h(px(400.)).child(
+                crate::sidebar::Sidebar::<SidebarGroup<SidebarMenu>>::new("stops")
+                    .child(
+                        SidebarGroup::new("Servers")
+                            .disclosure(true, move |_, _| first.set(first.get() + 1))
+                            .child(
+                                SidebarMenu::new()
+                                    .child(crate::sidebar::SidebarMenuItem::new("One").active(true))
+                                    .child(crate::sidebar::SidebarMenuItem::new("Two")),
+                            ),
+                    )
+                    .child(
+                        SidebarGroup::new("Tags")
+                            .disclosure(false, move |_, _| second.set(second.get() + 1)),
+                    ),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn a_header_with_a_fold_control_is_a_stop_of_the_keyboard(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let toggles: [std::rc::Rc<std::cell::Cell<usize>>; 2] = Default::default();
+        let (_, cx) = cx.add_window_view({
+            let toggles = toggles.clone();
+            move |_, _| StopsHarness { toggles }
+        });
+        let redraw = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        redraw(cx);
+        redraw(cx);
+        let folded = || (toggles[0].get(), toggles[1].get());
+
+        // One Tab stop for the whole sidebar: the menu with the active item.
+        cx.update(|window, cx| window.focus_next(cx));
+        redraw(cx);
+        cx.simulate_keystrokes("up");
+        redraw(cx);
+        assert_eq!(folded(), (0, 0), "an arrow along the list only moves");
+        cx.simulate_keystrokes("right");
+        assert_eq!(folded(), (0, 0), "an open header has nothing to open");
+        cx.simulate_keystrokes("left");
+        assert_eq!(folded(), (1, 0), "Left folds an open header");
+
+        cx.simulate_keystrokes("down down down");
+        redraw(cx);
+        cx.simulate_keystrokes("left");
+        assert_eq!(folded(), (1, 0), "a folded header has nothing to fold");
+        cx.simulate_keystrokes("right");
+        assert_eq!(folded(), (1, 1), "Right opens a folded header");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(folded(), (1, 2), "Enter folds or opens either");
     }
 }
