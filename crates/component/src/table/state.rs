@@ -3710,16 +3710,17 @@ where
                     cx,
                 ))
             })
-            // Row selected style
+            // Row selected style: unemphasized, with plain text, while the window is not active.
             .when(is_selected, |this| {
                 let highlight = cx.theme().list.active_highlight;
-                let bg = if highlight {
-                    cx.theme().tokens.table_active
-                } else {
-                    cx.theme().tokens.accent
+                let active = window.is_window_active();
+                let bg = match (highlight, active) {
+                    (true, true) => cx.theme().tokens.table_active,
+                    (true, false) => cx.theme().tokens.table_active_inactive,
+                    (false, _) => cx.theme().tokens.accent,
                 };
-                // The text colour belongs to the `table_active` fill; the accent fill keeps the plain text.
-                this.bg(bg).when(highlight, |this| {
+                // The text colour belongs to the `table_active` fill, and only while the window is active.
+                this.bg(bg).when(highlight && active, |this| {
                     this.text_color(cx.theme().table_active_foreground)
                 })
             })
@@ -5045,6 +5046,64 @@ mod tests {
         draw(cx);
         draw(cx);
         assert_eq!(panel.read_with(cx, |panel, _| panel.renders), renders);
+    }
+
+    struct SelectedRows(Entity<TableState<ThreeRowsDelegate>>);
+
+    impl Render for SelectedRows {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().w(px(240.)).h(px(200.)).child(DataTable::new(&self.0))
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    #[gpui::test]
+    fn a_selected_row_is_unemphasized_while_the_window_is_not_active(cx: &mut TestAppContext) {
+        use gpui::rgb;
+
+        use crate::Theme;
+
+        cx.update(|cx| {
+            crate::init(cx);
+            let theme = Theme::global_mut(cx);
+            theme.list.active_highlight = true;
+            theme.tokens.table_active = gpui::Hsla::from(rgb(0x336699)).into();
+            theme.tokens.table_active_inactive = gpui::Hsla::from(rgb(0x999999)).into();
+        });
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            SelectedRows(cx.new(|cx| {
+                let mut state = TableState::new(ThreeRowsDelegate, window, cx);
+                state.set_selected_row(1, cx);
+                state
+            }))
+        });
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        let selected_fill = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, _| {
+                let row = gpui_base::test_support::find(window, &[], &("row", 1usize).into())
+                    .unwrap()
+                    .bounds()
+                    .scale(window.scale_factor());
+                window
+                    .painted_quads()
+                    .iter()
+                    .filter(|quad| quad.bounds == row)
+                    .map(|quad| quad.background)
+                    .collect::<Vec<_>>()
+            })
+        };
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        draw(cx);
+        let first = selected_fill(cx);
+        assert!(first.contains(&rgb(0x336699).into()), "{first:?}");
+        cx.deactivate_window();
+        draw(cx);
+        let fills = selected_fill(cx);
+        assert!(fills.contains(&rgb(0x999999).into()), "{fills:?}");
+        assert!(!fills.contains(&rgb(0x336699).into()));
     }
 
     struct StripedTable(Entity<TableState<ThreeRowsDelegate>>, Pixels);

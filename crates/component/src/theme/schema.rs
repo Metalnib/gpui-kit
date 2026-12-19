@@ -605,6 +605,11 @@ pub struct ThemeConfigColors {
     /// `list.active_highlight` is on, because it belongs to the `table.active.background` fill.
     #[serde(rename = "table.active.foreground")]
     pub table_active_foreground: Option<SharedString>,
+    /// Table active item background color while its window is not active, default is `table.active.background`.
+    /// Its alpha is capped at 0.2, as `table.active.background`'s is. With `list.active_highlight` off the selected
+    /// row uses `accent` instead.
+    #[serde(rename = "table.active.inactive.background")]
+    pub table_active_inactive: Option<SharedString>,
     /// Stripe background color for even TableRow.
     #[serde(rename = "table.even.background")]
     pub table_even: Option<SharedString>,
@@ -1027,6 +1032,7 @@ impl ThemeColor {
         apply_color!(tab_foreground, fallback = self.foreground);
         apply_background_color!(table, fallback = tokens.list);
         apply_background_color!(table_active, fallback = tokens.list_active);
+        apply_background_color!(table_active_inactive, fallback = tokens.table_active);
         apply_color!(table_active_border, fallback = self.list_active_border);
         apply_color!(table_active_foreground, fallback = self.foreground);
         apply_background_color!(table_even, fallback = tokens.list_even);
@@ -1045,7 +1051,7 @@ impl ThemeColor {
 
         // TODO: Apply default fallback colors to highlight.
 
-        // Ensure opacity for list_active, table_active, and a derived selection.
+        // Ensure opacity for list_active, table_active (active and inactive), and a derived selection.
         let clamp_alpha = |raw: Option<&str>, color: Hsla, background: Background, max: f32| {
             let base = color.a;
             let target = base.min(max);
@@ -1069,6 +1075,12 @@ impl ThemeColor {
             colors.table_active.as_deref(),
             self.table_active,
             tokens.table_active.background,
+            0.2,
+        );
+        (self.table_active_inactive, tokens.table_active_inactive) = clamp_alpha(
+            colors.table_active_inactive.as_deref(),
+            self.table_active_inactive,
+            tokens.table_active_inactive.background,
             0.2,
         );
         // Selection is painted under the text, so a theme's own
