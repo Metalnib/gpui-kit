@@ -474,6 +474,10 @@
           "description": "Table active item text color, default is `foreground`.",
           "type": ["string", "null"]
         },
+        "table.active.inactive.background": {
+          "description": "Table active item background color while its window is not active, default is `table.active.background`.",
+          "type": ["string", "null"]
+        },
         "table.even.background": {
           "description": "Stripe background color for even TableRow.",
           "type": ["string", "null"]

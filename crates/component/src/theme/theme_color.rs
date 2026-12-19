@@ -283,6 +283,8 @@ pub struct ThemeColor {
     pub table_active_border: Hsla,
     /// Table active item text color.
     pub table_active_foreground: Hsla,
+    /// Table active item background color while its window is not active.
+    pub table_active_inactive: Hsla,
     /// Stripe background color for even TableRow.
     pub table_even: Hsla,
     /// Table head background color.
@@ -521,6 +523,7 @@ define_theme_tokens! {
     table_active,
     table_active_border,
     table_active_foreground,
+    table_active_inactive,
     table_even,
     table_head,
     table_head_foreground,

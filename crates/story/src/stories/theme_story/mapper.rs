@@ -106,6 +106,11 @@ pub fn parse_theme_key(key: &str) -> ParsedKey {
         "table_active" => ("Table", "Active Background", "table.active.background"),
         "table_active_border" => ("Table", "Active Border", "table.active.border"),
         "table_active_foreground" => ("Table", "Active Foreground", "table.active.foreground"),
+        "table_active_inactive" => (
+            "Table",
+            "Active Inactive Background",
+            "table.active.inactive.background",
+        ),
         "table_even" => ("Table", "Even Background", "table.even.background"),
         "table_head" => ("Table", "Head Background", "table.head.background"),
         "table_head_foreground" => ("Table", "Head Foreground", "table.head.foreground"),
