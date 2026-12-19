@@ -446,6 +446,9 @@ pub struct TableState<D: TableDelegate> {
     pub row_header: bool,
     /// Whether the table can sort.
     pub sortable: bool,
+    /// Whether a click anywhere on a sortable column's header sorts by it,
+    /// default is `false` (only the sort icon sorts). See [`Self::sort_on_header_click`].
+    pub sort_on_header_click: bool,
     /// Active sort keys in priority order. `None` uses single-column sorting.
     sort_columns: Option<Vec<(SharedString, ColumnSort)>>,
     /// Whether the table can resize columns.
@@ -539,6 +542,7 @@ where
             cell_selectable: false,
             row_header: true,
             sortable: true,
+            sort_on_header_click: false,
             sort_columns: None,
             col_movable: true,
             col_resizable: true,
@@ -582,6 +586,21 @@ where
     /// Set to enable/disable column sortable, default true
     pub fn sortable(mut self, sortable: bool) -> Self {
         self.sortable = sortable;
+        self
+    }
+
+    /// Set whether a click anywhere on a sortable column's header sorts by
+    /// that column, as native tables do (NSTableView, GtkColumnView, WinUI's
+    /// DataGrid), default is `false`.
+    ///
+    /// When enabled, a header click sorts instead of selecting the column. The
+    /// first click on a column sorts it ascending and later clicks flip the
+    /// direction; it never returns to [`ColumnSort::Default`], because a
+    /// native table always shows some order. The sort icon follows the same
+    /// cycle. With [`Self::multi_sort`], a Shift-click still cycles through
+    /// no sort, so it can remove a column from the ordering.
+    pub fn sort_on_header_click(mut self, sort_on_header_click: bool) -> Self {
+        self.sort_on_header_click = sort_on_header_click;
         self
     }
 
@@ -1233,7 +1252,24 @@ where
         self.select_on_modifier_click || !(modifiers.secondary(cx) || modifiers.shift)
     }
 
-    fn on_col_head_click(&mut self, col_ix: usize, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_col_head_click(
+        &mut self,
+        col_ix: usize,
+        extend: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.sort_on_header_click
+            && self.sortable
+            && self
+                .col_groups
+                .get(col_ix)
+                .is_some_and(|group| group.column.sort.is_some())
+        {
+            self.perform_sort(col_ix, extend, window, cx);
+            return;
+        }
+
         if !self.col_selectable {
             return;
         }
@@ -1798,10 +1834,14 @@ where
             return;
         };
 
-        let next = |sort| match sort {
-            ColumnSort::Ascending => ColumnSort::Default,
-            ColumnSort::Descending => ColumnSort::Ascending,
-            ColumnSort::Default => ColumnSort::Descending,
+        // A native table always shows some order, so only an extending click of a multi-sort can clear a sort.
+        let native = self.sort_on_header_click && !(extend && self.sort_columns.is_some());
+        let next = |sort| match (sort, native) {
+            (ColumnSort::Default | ColumnSort::Descending, true) => ColumnSort::Ascending,
+            (ColumnSort::Ascending, true) => ColumnSort::Descending,
+            (ColumnSort::Ascending, false) => ColumnSort::Default,
+            (ColumnSort::Descending, false) => ColumnSort::Ascending,
+            (ColumnSort::Default, false) => ColumnSort::Descending,
         };
 
         if let Some(columns) = &mut self.sort_columns {
@@ -2393,6 +2433,10 @@ where
                 .hover(|this| this.bg(cx.theme().tokens.secondary).opacity(7.))
                 .active(|this| this.bg(cx.theme().tokens.secondary_active).opacity(1.))
                 .on_click(cx.listener(move |table, event: &ClickEvent, window, cx| {
+                    // The header around the icon sorts on click too; one click must not sort twice.
+                    if table.sort_on_header_click {
+                        cx.stop_propagation();
+                    }
                     table.perform_sort(col_ix, event.modifiers().shift, window, cx);
                 }))
                 .child(
@@ -2440,8 +2484,8 @@ where
                     .aria_label(name.clone())
                     .aria_column_index(col_ix)
                     .test_support()
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.on_col_head_click(col_ix, window, cx);
+                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                        this.on_col_head_click(col_ix, event.modifiers().shift, window, cx);
                     }))
                     .child(
                         h_flex()
@@ -3861,6 +3905,110 @@ mod tests {
         table.read_with(cx, |table, _| {
             assert_eq!(table.delegate.order, [("name".into(), Descending)]);
         });
+    }
+
+    /// Records every sort the table asks for.
+    struct SortsDelegate(Vec<(usize, ColumnSort)>);
+
+    impl TableDelegate for SortsDelegate {
+        fn columns_count(&self, _: &App) -> usize {
+            2
+        }
+
+        fn rows_count(&self, _: &App) -> usize {
+            3
+        }
+
+        fn column(&self, col_ix: usize, _: &App) -> Column {
+            Column::new(format!("c{col_ix}"), format!("Column {col_ix}"))
+                .width(px(100.))
+                .sortable()
+        }
+
+        fn perform_sort(
+            &mut self,
+            col_ix: usize,
+            sort: ColumnSort,
+            _: &mut Window,
+            _: &mut Context<TableState<Self>>,
+        ) {
+            self.0.push((col_ix, sort));
+        }
+
+        fn render_td(
+            &mut self,
+            _: usize,
+            _: usize,
+            _: &mut Window,
+            _: &mut Context<TableState<Self>>,
+        ) -> impl IntoElement {
+            div()
+        }
+    }
+
+    struct SortsTable(Entity<TableState<SortsDelegate>>);
+
+    impl Render for SortsTable {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().w(px(300.)).h(px(200.)).child(DataTable::new(&self.0))
+        }
+    }
+
+    /// Three clicks on the first header's label, a Shift-click on it, then one on its sort icon.
+    #[cfg(feature = "test-support")]
+    fn header_clicks_sort(on: bool, cx: &mut TestAppContext) -> Vec<(usize, ColumnSort)> {
+        cx.update(crate::init);
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            SortsTable(cx.new(|cx| {
+                TableState::new(SortsDelegate(Vec::new()), window, cx).sort_on_header_click(on)
+            }))
+        });
+        let state = view.read_with(cx, |view, _| view.0.clone());
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        draw(cx);
+        let header = state.read_with(cx, |state, _| state.col_groups[0].bounds);
+        for _ in 0..3 {
+            cx.simulate_click(
+                gpui::point(header.origin.x + px(20.), header.center().y),
+                gpui::Modifiers::default(),
+            );
+            draw(cx);
+        }
+        // Without a multi-sort, extending is no clearing: the click still flips the direction.
+        cx.simulate_click(
+            gpui::point(header.origin.x + px(20.), header.center().y),
+            gpui::Modifiers::shift(),
+        );
+        draw(cx);
+        let icon = cx.update(|window, _| {
+            gpui_base::test_support::find(window, &[], &("icon-sort", 0usize).into())
+                .unwrap()
+                .bounds()
+                .center()
+        });
+        cx.simulate_click(icon, gpui::Modifiers::default());
+        state.read_with(cx, |state, _| state.delegate.0.clone())
+    }
+
+    #[cfg(feature = "test-support")]
+    #[gpui::test]
+    fn a_header_click_sorts_when_asked_and_the_icon_sorts_once(cx: &mut TestAppContext) {
+        use ColumnSort::{Ascending, Descending};
+
+        assert_eq!(
+            header_clicks_sort(true, cx),
+            [
+                (0, Ascending),
+                (0, Descending),
+                (0, Ascending),
+                (0, Descending),
+                (0, Ascending)
+            ]
+        );
+        // Without it a header click only selects the column; the icon still sorts.
+        assert_eq!(header_clicks_sort(false, cx), [(0, Descending)]);
     }
 
     struct WidthsDelegate;
