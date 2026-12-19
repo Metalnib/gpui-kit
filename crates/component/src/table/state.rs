@@ -1226,6 +1226,38 @@ where
         cx.notify();
     }
 
+    /// Mirrors a selection the application keeps itself (by key, say) into the
+    /// table: selects `row_ix`, or clears the selection for `None`, without
+    /// emitting [`TableEvent::SelectRow`], [`TableEvent::ClearSelection`] or a
+    /// selection change.
+    ///
+    /// Rows move under a selection kept by key (a re-sort, live data); the row
+    /// the table highlights has to follow without the move looking like a
+    /// user's click to the application's own event handler. Like
+    /// [`Self::set_selected_row`] it does not scroll; with [`Self::multiple`]
+    /// it leaves that one row selected.
+    pub fn set_selected_row_quietly(&mut self, row_ix: Option<usize>, cx: &mut Context<Self>) {
+        if self.is_multiple() {
+            match row_ix {
+                Some(row_ix) => {
+                    self.update_selection(cx, |selection, rows| {
+                        selection.select_only(row_ix, rows)
+                    });
+                }
+                None => {
+                    self.selection.clear(&TableRows::new(&self.delegate, cx));
+                }
+            }
+        } else if self.selection_mode.is_row() && self.selected_row == row_ix {
+            return;
+        }
+        self.selection_mode = SelectionMode::Row;
+        self.selected_row = row_ix;
+        self.selected_col = None;
+        self.selected_cell = None;
+        cx.notify();
+    }
+
     /// Returns the row that has been right clicked.
     pub fn right_clicked_row(&self) -> Option<usize> {
         self.right_clicked_row
@@ -5801,6 +5833,45 @@ mod tests {
                 table.read_with(cx, |table, cx| table.selected_row_count(cx)),
                 1001
             );
+        }
+
+        #[gpui::test]
+        fn setting_the_selected_row_quietly_emits_no_event(cx: &mut TestAppContext) {
+            for multiple in [false, true] {
+                let (table, selection_events, cx) =
+                    open_table(cx, SelectDelegate::new(10, true), multiple);
+                let table_events = Rc::new(Cell::new(0));
+                let _subscription = cx.update(|_, cx| {
+                    cx.subscribe(&table, {
+                        let table_events = table_events.clone();
+                        move |_, _: &TableEvent, _| table_events.set(table_events.get() + 1)
+                    })
+                });
+
+                act(cx, &table, |table, _, cx| {
+                    table.set_selected_rows([1, 2, 3], cx)
+                });
+                let emitted = (table_events.get(), selection_events.get());
+                act(cx, &table, |table, _, cx| {
+                    table.set_selected_row_quietly(Some(7), cx)
+                });
+                table.read_with(cx, |table, cx| {
+                    assert_eq!(table.selection(), TableSelection::Row(7));
+                    assert_eq!(table.selected_rows(cx), vec![7]);
+                });
+                act(cx, &table, |table, _, cx| {
+                    table.set_selected_row_quietly(None, cx)
+                });
+                table.read_with(cx, |table, cx| {
+                    assert_eq!(table.selection(), TableSelection::None);
+                    assert!(table.selected_rows(cx).is_empty());
+                });
+                assert_eq!(
+                    (table_events.get(), selection_events.get()),
+                    emitted,
+                    "multiple: {multiple}"
+                );
+            }
         }
 
         #[gpui::test]
