@@ -3122,7 +3122,11 @@ where
         let is_stripe_row = self.options.stripe && row_ix % 2 != 0;
         // `selected_row()` is `None` outside row mode, so a selected cell or
         // column never highlights its row.
-        let is_selected = self.selected_row() == Some(row_ix);
+        let is_active = self.selected_row() == Some(row_ix);
+        let is_selected = self
+            .delegate
+            .is_row_selected(row_ix, cx)
+            .unwrap_or(is_active);
         let row_height = self.options.size.table_row_height();
 
         if row_ix < rows_count {
@@ -3146,10 +3150,9 @@ where
                 .aria_selected(is_selected)
                 // While the table has focus, the selected row is the focused
                 // node for assistive technology.
-                .when(
-                    is_selected && self.focus_handle.is_focused(window),
-                    |this| this.aria_active_descendant(),
-                )
+                .when(is_active && self.focus_handle.is_focused(window), |this| {
+                    this.aria_active_descendant()
+                })
                 .h_flex()
                 .w_full()
                 .h(row_height)
