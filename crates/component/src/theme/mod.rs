@@ -350,16 +350,20 @@ impl Theme {
             // Probed once the current update is done, so an app that names its
             // own UI font right after `init` is never probed: GPUI logs a
             // warning resolving `.SystemUIFont` where its platform font is not
-            // installed (#4125).
+            // installed (#4125). The monospace probe waits too: where the font
+            // scan runs on another thread, its first lookup joins that thread,
+            // and it should not hold up the window `init` precedes.
             cx.defer(|cx| {
-                let before = Theme::global(cx).font_family.clone();
+                let theme = Theme::global(cx);
+                let before = (theme.font_family.clone(), theme.mono_font_family.clone());
                 system_font::resolve_default_font(cx);
-                if Theme::global(cx).font_family != before {
+                mono_font::resolve_default_mono_font(cx);
+                let theme = Theme::global(cx);
+                if (&theme.font_family, &theme.mono_font_family) != (&before.0, &before.1) {
                     Self::sync_base(cx);
                     cx.refresh_windows();
                 }
             });
-            mono_font::resolve_default_mono_font(cx);
         }
         Self::sync_base(cx);
         cx.refresh_windows();
