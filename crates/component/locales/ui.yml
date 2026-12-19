@@ -1064,6 +1064,14 @@ Table:
     zh-CN: 按 %{column} 排序
     zh-HK: 按 %{column} 排序
     zh-TW: 依 %{column} 排序
+  SortedAscending:
+    en: "%{column}, sorted ascending"
+    zh-CN: "%{column}，升序"
+    zh-HK: "%{column}，升序"
+  SortedDescending:
+    en: "%{column}, sorted descending"
+    zh-CN: "%{column}，降序"
+    zh-HK: "%{column}，降序"
   SortPriority:
     en: "Sort by %{column}, priority %{priority}"
     ar: "الفرز حسب %{column}، الأولوية %{priority}"
