@@ -470,6 +470,10 @@
           "description": "Table active item border color.",
           "type": ["string", "null"]
         },
+        "table.active.foreground": {
+          "description": "Table active item text color, default is `foreground`.",
+          "type": ["string", "null"]
+        },
         "table.even.background": {
           "description": "Stripe background color for even TableRow.",
           "type": ["string", "null"]

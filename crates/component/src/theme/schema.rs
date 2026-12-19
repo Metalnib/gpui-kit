@@ -601,6 +601,9 @@ pub struct ThemeConfigColors {
     /// Table active item border color.
     #[serde(rename = "table.active.border")]
     pub table_active_border: Option<SharedString>,
+    /// Table active item text color, default is `foreground`.
+    #[serde(rename = "table.active.foreground")]
+    pub table_active_foreground: Option<SharedString>,
     /// Stripe background color for even TableRow.
     #[serde(rename = "table.even.background")]
     pub table_even: Option<SharedString>,
@@ -1024,6 +1027,7 @@ impl ThemeColor {
         apply_background_color!(table, fallback = tokens.list);
         apply_background_color!(table_active, fallback = tokens.list_active);
         apply_color!(table_active_border, fallback = self.list_active_border);
+        apply_color!(table_active_foreground, fallback = self.foreground);
         apply_background_color!(table_even, fallback = tokens.list_even);
         apply_background_color!(table_head, fallback = tokens.list_head);
         apply_color!(table_head_foreground, fallback = self.muted_foreground);
