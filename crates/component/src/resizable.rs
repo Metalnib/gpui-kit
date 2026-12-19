@@ -16,8 +16,8 @@ use gpui_base::{
 };
 
 pub use gpui_base::{
-    HandleEdge, ResizablePanel, ResizablePanelEvent, ResizablePanelGroup, ResizableState,
-    ResizeHandle, resizable_panel,
+    HandleEdge, HandleStepper, ResizablePanel, ResizablePanelEvent, ResizablePanelGroup,
+    ResizableState, ResizeHandle, resizable_panel,
 };
 
 use crate::theme::ActiveTheme as _;
@@ -84,7 +84,12 @@ pub(crate) fn render_resize_handle_with(
     cx: &mut App,
 ) -> AnyElement {
     let axis = handle.axis();
-    let (target_length, target_opacity) = indicator(handle.state());
+    // A key-focused divider shows the pill the pointer would raise.
+    let state = match handle.state() {
+        ResizeHandleState::Idle if handle.is_focused() => ResizeHandleState::Hovered,
+        other => other,
+    };
+    let (target_length, target_opacity) = indicator(state);
     let motion = cx.theme().motion_tokens();
     let policy = Transition::new(motion.duration_fast).easing(motion.easing_move.clone());
 

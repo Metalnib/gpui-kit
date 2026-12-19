@@ -1,10 +1,11 @@
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, ops::Range, rc::Rc};
 
 use gpui::{
-    AnyElement, App, Axis, Div, Element, ElementId, Entity, GlobalElementId, Hitbox,
-    HitboxBehavior, InteractiveElement, Interactivity, IntoElement, MouseButton, MouseDownEvent,
-    MouseExitEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render,
-    StatefulInteractiveElement, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    AccessibleAction, AnyElement, App, Axis, Div, Element, ElementId, Entity, FocusHandle,
+    GlobalElementId, Hitbox, HitboxBehavior, InteractiveElement, Interactivity, IntoElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
+    ParentElement as _, Pixels, Point, Render, Role, SharedString, StatefulInteractiveElement,
+    Styled as _, Window, accesskit::Orientation, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::{AxisExt as _, InteractiveElementExt, TestSupportExt as _, theme::ActiveTheme as _};
@@ -62,6 +63,7 @@ pub struct ResizeHandleContext {
     axis: Axis,
     edge: Option<HandleEdge>,
     state: ResizeHandleState,
+    focused: bool,
 }
 
 impl ResizeHandleContext {
@@ -89,6 +91,64 @@ impl ResizeHandleContext {
     /// How far the pointer has gone with this handle.
     pub fn state(&self) -> ResizeHandleState {
         self.state
+    }
+
+    /// Whether the keyboard has the handle: it has a stepper and was reached by a key.
+    pub fn is_focused(&self) -> bool {
+        self.focused
+    }
+}
+
+/// How a keyboard or a screen reader moves a handle: where the divider stands, how far it may go, and how far a key
+/// or an Increment moves it. The owner applies the move, as it applies a drag.
+#[derive(Clone)]
+#[non_exhaustive]
+pub struct HandleStepper {
+    /// What the keyboard focuses; the owner keeps it, so it can tell that the handle holds the focus.
+    pub focus: FocusHandle,
+    /// Where the divider stands now, along the handle's axis.
+    pub position: Pixels,
+    /// The positions the divider may take.
+    pub range: Range<Pixels>,
+    /// What one arrow key, or one Increment, moves it.
+    pub step: Pixels,
+    /// Called with the position asked for, always inside `range`.
+    pub on_move: Rc<dyn Fn(Pixels, &mut Window, &mut App)>,
+}
+
+impl HandleStepper {
+    /// A stepper for a divider standing at `position`, free to move inside `range`, `step` at a time.
+    pub fn new(
+        focus: FocusHandle,
+        position: Pixels,
+        range: Range<Pixels>,
+        step: Pixels,
+        on_move: impl Fn(Pixels, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            focus,
+            position,
+            range,
+            step,
+            on_move: Rc::new(on_move),
+        }
+    }
+
+    /// The position one step `forward` (down, right) or back from where the divider stands, kept inside the range.
+    fn target(&self, forward: bool) -> Pixels {
+        let moved = if forward {
+            self.position + self.step
+        } else {
+            self.position - self.step
+        };
+        moved.clamp(self.range.start, self.range.end.max(self.range.start))
+    }
+
+    fn step_by(&self, forward: bool, window: &mut Window, cx: &mut App) {
+        let target = self.target(forward);
+        if target != self.position {
+            (self.on_move)(target, window, cx);
+        }
     }
 }
 
@@ -158,6 +218,7 @@ pub struct ResizeHandle<T: 'static, E: 'static + Render> {
     edge: Option<HandleEdge>,
     drag: Option<(T, DragConstructor<T, E>)>,
     appearance: Option<ResizeHandleRenderer>,
+    stepper: Option<(HandleStepper, SharedString)>,
     /// The band itself. Listeners a caller attaches through the interactive
     /// element traits land here, on the element the pointer actually hits;
     /// base places and sizes it when it is laid out.
@@ -172,9 +233,17 @@ impl<T: 'static, E: 'static + Render> ResizeHandle<T, E> {
             edge: None,
             drag: None,
             appearance: None,
+            stepper: None,
             axis,
             base: div(),
         }
+    }
+
+    /// Makes the handle a tab stop that the arrow keys along its axis, and a screen reader's Increment and
+    /// Decrement, move through `stepper`; `label` names it.
+    pub fn stepper(mut self, stepper: HandleStepper, label: impl Into<SharedString>) -> Self {
+        self.stepper = Some((stepper, label.into()));
+        self
     }
 
     /// Hand the painted part of this handle to `appearance`.
@@ -277,11 +346,16 @@ impl<T: 'static, E: 'static + Render> Element for ResizeHandle<T, E> {
         // band goes and what it holds.
         let base = std::mem::replace(&mut self.base, div());
         let drag = self.drag.take();
+        let stepper = self.stepper.take();
 
         window.with_element_state(id.unwrap(), |state, window| {
             let state: SharedHandleState = state.unwrap_or_default();
 
             let bg_color = handle_color(&cx.theme(), state.get().is_active());
+            // Shown for a key, not for a click: a press takes no focus, so a ring would only be left behind.
+            let focused = stepper.as_ref().is_some_and(|(stepper, _)| {
+                stepper.focus.is_focused(window) && window.last_input_was_keyboard()
+            });
 
             let mut el = base
                 .id(self.id.clone())
@@ -294,6 +368,40 @@ impl<T: 'static, E: 'static + Render> Element for ResizeHandle<T, E> {
                     this.on_drag(value, move |value, position, window, cx| {
                         on_drag(value, &position, window, cx)
                     })
+                })
+                .when_some(stepper, |this, (stepper, label)| {
+                    let focus = stepper.focus.clone();
+                    this.role(Role::Splitter)
+                        .aria_label(label)
+                        .aria_numeric_value(f64::from(stepper.position.as_f32()))
+                        .aria_min_numeric_value(f64::from(stepper.range.start.as_f32()))
+                        .aria_max_numeric_value(f64::from(stepper.range.end.as_f32()))
+                        .aria_numeric_value_step(f64::from(stepper.step.as_f32()))
+                        .aria_orientation(match axis {
+                            Axis::Vertical => Orientation::Horizontal,
+                            Axis::Horizontal => Orientation::Vertical,
+                        })
+                        .track_focus(&focus.tab_stop(true))
+                        .on_a11y_action(AccessibleAction::Increment, {
+                            let stepper = stepper.clone();
+                            move |_, window, cx| stepper.step_by(true, window, cx)
+                        })
+                        .on_a11y_action(AccessibleAction::Decrement, {
+                            let stepper = stepper.clone();
+                            move |_, window, cx| stepper.step_by(false, window, cx)
+                        })
+                        .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                            if event.keystroke.modifiers.modified() {
+                                return;
+                            }
+                            let forward = match (axis, event.keystroke.key.as_str()) {
+                                (Axis::Vertical, "down") | (Axis::Horizontal, "right") => true,
+                                (Axis::Vertical, "up") | (Axis::Horizontal, "left") => false,
+                                _ => return,
+                            };
+                            cx.stop_propagation();
+                            stepper.step_by(forward, window, cx);
+                        })
                 })
                 .map(|this| match (edge, axis) {
                     // Hugging an edge: the whole band is inside the container,
@@ -359,6 +467,7 @@ impl<T: 'static, E: 'static + Render> Element for ResizeHandle<T, E> {
                                     axis,
                                     edge,
                                     state: state.get(),
+                                    focused,
                                 },
                                 window,
                                 cx,

@@ -3,13 +3,16 @@ use std::{ops::Range, rc::Rc};
 use gpui::{
     Along, AnyElement, App, AppContext, Axis, Bounds, Context, Element, ElementId, Empty, Entity,
     EventEmitter, InteractiveElement as _, IntoElement, IsZero as _, MouseMoveEvent, MouseUpEvent,
-    ParentElement, Pixels, Render, RenderOnce, Style, StyleRefinement, Styled, Window, div,
-    prelude::FluentBuilder,
+    ParentElement, Pixels, Render, RenderOnce, SharedString, Style, StyleRefinement, Styled,
+    Window, div, prelude::FluentBuilder, px,
 };
 
 use crate::{AxisExt, ElementExt, StyledExt as _, h_flex, resizable::PANEL_MIN_SIZE, v_flex};
 
-use super::{ResizableState, ResizeHandleRenderer, resizable_panel, resize_handle};
+use super::{HandleStepper, ResizableState, ResizeHandleRenderer, resizable_panel, resize_handle};
+
+/// What one arrow key moves a divider, unless the group says otherwise.
+const DEFAULT_KEYBOARD_STEP: Pixels = px(16.);
 
 pub enum ResizablePanelEvent {
     Resized,
@@ -33,6 +36,8 @@ pub struct ResizablePanelGroup {
     children: Vec<ResizablePanel>,
     on_resize: Rc<dyn Fn(&Entity<ResizableState>, &mut Window, &mut App)>,
     handle_appearance: Option<ResizeHandleRenderer>,
+    keyboard_step: Pixels,
+    handle_label: Option<SharedString>,
 }
 
 impl ResizablePanelGroup {
@@ -46,7 +51,17 @@ impl ResizablePanelGroup {
             size: None,
             on_resize: Rc::new(|_, _, _| {}),
             handle_appearance: None,
+            keyboard_step: DEFAULT_KEYBOARD_STEP,
+            handle_label: None,
         }
+    }
+
+    /// Names the group's dividers and makes each a tab stop: the arrow keys along the group's axis, and a screen
+    /// reader's Increment and Decrement, move it by `step`, then run [`Self::on_resize`] as a drag's end does.
+    pub fn keyboard_resize(mut self, label: impl Into<SharedString>, step: Pixels) -> Self {
+        self.handle_label = Some(label.into());
+        self.keyboard_step = step;
+        self
     }
 
     /// Hand the painted part of every divider in this group to `appearance`.
@@ -167,6 +182,11 @@ impl RenderOnce for ResizablePanelGroup {
                         panel.axis = self.axis;
                         panel.state = Some(state.clone());
                         panel.handle_appearance = self.handle_appearance.clone();
+                        panel.keyboard = self.handle_label.clone().map(|label| KeyboardResize {
+                            label,
+                            step: self.keyboard_step,
+                            on_resize: self.on_resize.clone(),
+                        });
                         panel
                     }),
             )
@@ -253,7 +273,16 @@ pub struct ResizablePanel {
     visible: bool,
     style: StyleRefinement,
     handle_appearance: Option<ResizeHandleRenderer>,
+    /// The group's keyboard resize, for the divider before this panel.
+    keyboard: Option<KeyboardResize>,
     fixed: bool,
+}
+
+/// What a group's [`ResizablePanelGroup::keyboard_resize`] gives each divider.
+struct KeyboardResize {
+    label: SharedString,
+    step: Pixels,
+    on_resize: Rc<dyn Fn(&Entity<ResizableState>, &mut Window, &mut App)>,
 }
 
 impl ResizablePanel {
@@ -269,6 +298,7 @@ impl ResizablePanel {
             visible: true,
             style: StyleRefinement::default(),
             handle_appearance: None,
+            keyboard: None,
             fixed: false,
         }
     }
@@ -397,10 +427,28 @@ impl RenderOnce for ResizablePanel {
             .children(self.children)
             .when_some(previous_panel, |this, ix| {
                 let axis = self.axis;
+                let stepper = self.keyboard.map(|keyboard| {
+                    let focus = state.update(cx, |state, cx| state.handle_focus(ix, cx));
+                    let (position, range) = state.read(cx).handle_span(ix);
+                    let on_move = {
+                        let state = state.clone();
+                        move |size, window: &mut Window, cx: &mut App| {
+                            state.update(cx, |state, cx| state.resize_panel(ix, size, window, cx));
+                            (keyboard.on_resize)(&state, window, cx);
+                        }
+                    };
+                    (
+                        HandleStepper::new(focus, position, range, keyboard.step, on_move),
+                        keyboard.label,
+                    )
+                });
                 this.child(
                     resize_handle(("resizable-handle", ix), self.axis)
                         .when_some(self.handle_appearance.clone(), |handle, appearance| {
                             handle.with_appearance(appearance)
+                        })
+                        .when_some(stepper, |handle, (stepper, label)| {
+                            handle.stepper(stepper, label)
                         })
                         .on_drag(DragPanel, move |drag_panel, _, window, cx| {
                             cx.stop_propagation();
