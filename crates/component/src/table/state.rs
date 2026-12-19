@@ -870,6 +870,25 @@ where
         cx.notify();
     }
 
+    /// Mirrors a selection the application keeps itself (by key, say) into the
+    /// table: selects `row_ix`, or clears the selection for `None`, without
+    /// emitting [`TableEvent::SelectRow`] or [`TableEvent::ClearSelection`].
+    ///
+    /// Rows move under a selection kept by key (a re-sort, live data); the row
+    /// the table highlights has to follow without the move looking like a
+    /// user's click to the application's own event handler. Like
+    /// [`Self::set_selected_row`] it does not scroll.
+    pub fn set_selected_row_quietly(&mut self, row_ix: Option<usize>, cx: &mut Context<Self>) {
+        if self.selection_mode.is_row() && self.selected_row == row_ix {
+            return;
+        }
+        self.selection_mode = SelectionMode::Row;
+        self.selected_row = row_ix;
+        self.selected_col = None;
+        self.selected_cell = None;
+        cx.notify();
+    }
+
     /// Returns the row that has been right clicked.
     pub fn right_clicked_row(&self) -> Option<usize> {
         self.right_clicked_row
