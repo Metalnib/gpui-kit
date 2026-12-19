@@ -2035,7 +2035,7 @@ where
 
     fn render_cell(
         &self,
-        _row_ix: Option<usize>,
+        row_ix: Option<usize>,
         col_ix: usize,
         _window: &mut Window,
         cx: &mut Context<Self>,
@@ -2054,6 +2054,8 @@ where
             .flex_shrink_0()
             .overflow_hidden()
             .whitespace_nowrap()
+            // A body cell centres its content at any row height, as the header does; the content ellipsizes.
+            .when(row_ix.is_some(), |this| this.flex().items_center())
             .table_cell_size(self.options.size)
             // Text alignment is inherited, so this aligns the header name and
             // the delegate's cell text without changing how cells lay out.
@@ -3346,17 +3348,18 @@ where
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        // Fills the centred cell's width, so a text too long for the column ends in an ellipsis instead of a cut.
+        let fill = || div().flex_1().min_w_0().truncate();
         if !crate::measure_enable() {
-            return self
-                .delegate
-                .render_td(row_ix, col_ix, window, cx)
+            return fill()
+                .child(self.delegate.render_td(row_ix, col_ix, window, cx))
                 .into_any_element();
         }
 
         let start = std::time::Instant::now();
         let el = self.delegate.render_td(row_ix, col_ix, window, cx);
         self._measure.push(start.elapsed());
-        el.into_any_element()
+        fill().child(el).into_any_element()
     }
 
     fn measure(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
