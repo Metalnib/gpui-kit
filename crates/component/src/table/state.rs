@@ -8,7 +8,7 @@ use crate::{
         SelectPageUp, SelectPrevColumn, SelectUp,
     },
     h_flex,
-    menu::{ContextMenuExt, PopupMenu},
+    menu::{ContextMenuExt, KeyboardTrigger, PopupMenu, ShowContextMenu, open_at_position},
     scroll::{ScrollableMask, Scrollbar},
     v_flex,
 };
@@ -25,6 +25,9 @@ use smallvec::SmallVec;
 
 use super::stripe_fill::StripeFill;
 use super::*;
+
+/// How far in from the body's start edge the row menu of [`ShowContextMenu`] opens.
+const ROW_MENU_INSET: Pixels = px(32.);
 
 /// Grab room on each side of a resize handle's hairline, so the divider can be
 /// caught without pixel-hunting. Both halves of the band are this wide, so
@@ -469,6 +472,11 @@ pub struct TableState<D: TableDelegate> {
     selected_row: Option<usize>,
     selection_mode: SelectionMode,
     right_clicked_row: Option<usize>,
+    /// Where the row menu was painted last frame, for [`ShowContextMenu`] to open it at a row.
+    row_menu: KeyboardTrigger,
+    /// The row [`ShowContextMenu`] asked the row menu for, until the menu builds. A right click stays in
+    /// `right_clicked_row`, which would leave a highlight behind a menu the keyboard closes.
+    row_menu_row: Option<usize>,
     right_clicked_cell: Option<(usize, usize)>,
     selected_col: Option<usize>,
     selected_cell: Option<(usize, usize)>,
@@ -523,6 +531,8 @@ where
             selection_mode: SelectionMode::Row,
             selected_row: None,
             right_clicked_row: None,
+            row_menu: KeyboardTrigger::default(),
+            row_menu_row: None,
             right_clicked_cell: None,
             selected_col: None,
             selected_cell: None,
@@ -900,6 +910,70 @@ where
         self.right_clicked_cell
     }
 
+    /// Opens the row menu for the selected row, at that row, as a right click on it does: Shift+F10 reaches it
+    /// through [`ShowContextMenu`]. A row out of view scrolls in first. Nothing opens without a selected row.
+    pub(super) fn action_show_context_menu(
+        &mut self,
+        _: &ShowContextMenu,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let opened = self
+            .selected_row()
+            .filter(|row_ix| *row_ix < self.delegate.rows_count(cx))
+            .and_then(|row_ix| Some((row_ix, self.reveal_row(row_ix, cx)?)))
+            .is_some_and(|(row_ix, at)| {
+                self.row_menu_row = Some(row_ix);
+                open_at_position(&self.row_menu, at, window, cx)
+            });
+        if opened {
+            cx.notify();
+        } else {
+            self.row_menu_row = None;
+            cx.propagate();
+        }
+    }
+
+    /// The offset is set at once, because the list applies a deferred scroll a frame too late to place the menu.
+    /// Says where the row is: inside the body, near its start edge. `None` before the body has been laid out.
+    fn reveal_row(&self, row_ix: usize, cx: &App) -> Option<Point<Pixels>> {
+        let handle = self.vertical_scroll_handle.0.borrow().base_handle.clone();
+        let body = handle.bounds();
+        if body.size.height <= px(0.) {
+            return None;
+        }
+        let row_height = self.options.size.table_row_height();
+        let frozen = self.frozen_row_count(cx);
+        let center = if let Some(list_ix) = row_ix.checked_sub(frozen) {
+            let (top, bottom) = (
+                row_height * list_ix as f32,
+                row_height * (list_ix + 1) as f32,
+            );
+            let offset = handle.offset();
+            let scrolled = -offset.y;
+            let y = if top < scrolled {
+                -top
+            } else if bottom > scrolled + body.size.height {
+                body.size.height - bottom
+            } else {
+                offset.y
+            }
+            .clamp(-handle.max_offset().y, px(0.));
+            handle.set_offset(point(offset.x, y));
+            body.top() + y + top + row_height / 2.
+        } else {
+            // A frozen row stays where it is, above the list.
+            body.top() - row_height * (frozen - row_ix) as f32 + row_height / 2.
+        };
+        let inset = ROW_MENU_INSET.min(body.size.width / 2.);
+        let x = if gpui_base::LayoutDirection::global(cx).is_rtl() {
+            body.right() - inset
+        } else {
+            body.left() + inset
+        };
+        Some(point(x, center))
+    }
+
     /// Set or clear the right-clicked row state.
     ///
     /// Pass `None` to clear — useful when opening a header context menu
@@ -1224,6 +1298,7 @@ where
     ) {
         self.right_clicked_row = row_ix;
         self.right_clicked_cell = None;
+        self.row_menu_row = None;
         cx.emit(TableEvent::RightClickedRow(row_ix));
     }
 
@@ -3561,7 +3636,11 @@ where
             .context_menu({
                 let view = cx.entity();
                 move |this, window: &mut Window, cx: &mut Context<PopupMenu>| {
-                    if let Some(row_ix) = view.read(cx).right_clicked_row {
+                    // The keyboard's request is for the menu being built now, and wins over an older right click.
+                    let row_ix = view.update(cx, |table, _| {
+                        table.row_menu_row.take().or(table.right_clicked_row)
+                    });
+                    if let Some(row_ix) = row_ix {
                         view.update(cx, |menu, cx| {
                             menu.delegate_mut().context_menu(row_ix, this, window, cx)
                         })
@@ -3571,6 +3650,7 @@ where
                 }
             })
             .map(|this| {
+                self.row_menu = this.keyboard_trigger();
                 if rows_count == 0 {
                     this.children(empty_view)
                 } else if scrollable_rows > 0 {
@@ -4060,6 +4140,7 @@ mod tests {
     struct MenusDelegate {
         header: usize,
         row: usize,
+        last_row: Option<usize>,
     }
 
     impl TableDelegate for MenusDelegate {
@@ -4087,12 +4168,13 @@ mod tests {
 
         fn context_menu(
             &mut self,
-            _: usize,
+            row_ix: usize,
             menu: PopupMenu,
             _: &mut Window,
             _: &mut Context<TableState<Self>>,
         ) -> PopupMenu {
             self.row += 1;
+            self.last_row = Some(row_ix);
             menu.menu("Open", Box::new(Noop))
         }
 
@@ -4164,6 +4246,42 @@ mod tests {
         state.read_with(cx, |state, _| {
             assert_eq!((state.delegate.header, state.delegate.row), (2, 1))
         });
+    }
+
+    /// Selects `selected`, with `frozen` leading rows frozen, and presses Shift+F10 in the table.
+    #[cfg(feature = "test-support")]
+    fn keyboard_menu_row(selected: usize, frozen: usize, cx: &mut TestAppContext) -> Option<usize> {
+        cx.update(crate::init);
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            MenusTable(cx.new(|cx| {
+                TableState::new(MenusDelegate::default(), window, cx).frozen_rows(frozen)
+            }))
+        });
+        let state = view.read_with(cx, |view, _| view.0.clone());
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        draw(cx);
+        cx.update(|window, cx| {
+            state.update(cx, |state, cx| {
+                state.set_selected_row(selected, cx);
+                state.focus_handle(cx).focus(window, cx);
+            })
+        });
+        draw(cx);
+        cx.simulate_keystrokes("shift-f10");
+        cx.run_until_parked();
+        draw(cx);
+        state.read_with(cx, |state, _| state.delegate.last_row)
+    }
+
+    #[cfg(feature = "test-support")]
+    #[gpui::test]
+    fn shift_f10_opens_the_menu_of_the_selected_row(cx: &mut TestAppContext) {
+        assert_eq!(keyboard_menu_row(1, 0, cx), Some(1));
+        // A frozen row sits above the list, and the rows below it keep their table index.
+        assert_eq!(keyboard_menu_row(0, 1, cx), Some(0));
+        assert_eq!(keyboard_menu_row(2, 1, cx), Some(2));
     }
 
     struct WidthsDelegate;
