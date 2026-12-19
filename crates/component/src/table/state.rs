@@ -3712,12 +3712,16 @@ where
             })
             // Row selected style
             .when(is_selected, |this| {
-                let bg = if cx.theme().list.active_highlight {
+                let highlight = cx.theme().list.active_highlight;
+                let bg = if highlight {
                     cx.theme().tokens.table_active
                 } else {
                     cx.theme().tokens.accent
                 };
-                this.bg(bg)
+                // The text colour belongs to the `table_active` fill; the accent fill keeps the plain text.
+                this.bg(bg).when(highlight, |this| {
+                    this.text_color(cx.theme().table_active_foreground)
+                })
             })
             // The lead of a multiple selection, outlined while the table
             // has focus unless it is the only selected row.
