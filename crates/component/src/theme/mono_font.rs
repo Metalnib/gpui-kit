@@ -5,7 +5,7 @@
 //! glyphs, consulted only after the family itself has loaded. The theme's
 //! platform default is a bare name, so a machine without that font would crash
 //! on its first code block. This probe swaps the default for an installed
-//! alternative before any text is laid out.
+//! alternative, as soon as the update that started the theme is done.
 //!
 //! Only the platform default is probed. A family the application or a theme
 //! file chose explicitly is used as-is: it is usually embedded through
