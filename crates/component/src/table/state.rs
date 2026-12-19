@@ -2851,22 +2851,13 @@ where
             })
     }
 
-    fn render_sort_icon(
-        &self,
-        col_ix: usize,
-        col_group: &ColGroup,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement> {
+    /// The sort a column shows and, under `multi_sort`, its priority; `None` when it can't sort.
+    fn column_sort(&self, col_group: &ColGroup) -> Option<(ColumnSort, Option<usize>)> {
         if !self.sortable {
             return None;
         }
-
-        let Some(sort) = col_group.column.sort else {
-            return None;
-        };
-
-        let (sort, priority) = if let Some(columns) = &self.sort_columns {
+        let sort = col_group.column.sort?;
+        Some(if let Some(columns) = &self.sort_columns {
             columns
                 .iter()
                 .enumerate()
@@ -2876,7 +2867,17 @@ where
                 })
         } else {
             (sort, None)
-        };
+        })
+    }
+
+    fn render_sort_icon(
+        &self,
+        col_ix: usize,
+        col_group: &ColGroup,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        let (sort, priority) = self.column_sort(col_group)?;
         let label = match priority {
             Some(priority) => t!(
                 "Table.SortPriority",
@@ -2953,6 +2954,22 @@ where
         let movable = self.col_movable && col_group.column.movable;
         let paddings = col_group.column.paddings;
         let name = col_group.column.name.clone();
+        // The sort icon is only drawn, so the header says its direction too, in its name and as a property.
+        let (direction, label) = match self.column_sort(col_group) {
+            Some((ColumnSort::Ascending, _)) => (
+                Some(gpui::accesskit::SortDirection::Ascending),
+                t!("Table.SortedAscending", column = name)
+                    .to_string()
+                    .into(),
+            ),
+            Some((ColumnSort::Descending, _)) => (
+                Some(gpui::accesskit::SortDirection::Descending),
+                t!("Table.SortedDescending", column = name)
+                    .to_string()
+                    .into(),
+            ),
+            _ => (None, name.clone()),
+        };
 
         h_flex()
             .h_full()
@@ -2971,7 +2988,8 @@ where
                     )
                     .id(("col-header", col_ix))
                     .role(gpui::Role::ColumnHeader)
-                    .aria_label(name.clone())
+                    .aria_label(label)
+                    .when_some(direction, |this, direction| this.aria_sort(direction))
                     .aria_column_index(col_ix)
                     .test_support()
                     .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
@@ -4585,6 +4603,51 @@ mod tests {
         );
         // Without it a header click only selects the column; the icon still sorts.
         assert_eq!(header_clicks_sort(false, cx), [(0, Descending)]);
+    }
+
+    #[cfg(feature = "test-support")]
+    #[gpui::test]
+    fn a_sorted_header_reports_its_direction_to_assistive_technology(cx: &mut TestAppContext) {
+        use gpui::accesskit::SortDirection;
+
+        cx.update(crate::init);
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            SortsTable(cx.new(|cx| TableState::new(SortsDelegate(Vec::new()), window, cx)))
+        });
+        assert!(cx.activate_a11y());
+        let state = view.read_with(cx, |view, _| view.0.clone());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let headers = |cx: &mut gpui::VisualTestContext| {
+            let updates = cx.a11y_tree_updates();
+            let last = updates.last().expect("a tree update after activation");
+            last.nodes
+                .iter()
+                .filter(|(_, node)| node.role() == gpui::Role::ColumnHeader)
+                .map(|(_, node)| {
+                    (
+                        node.label().unwrap_or_default().to_owned(),
+                        node.sort_direction(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let unsorted = [("Column 0".to_owned(), None), ("Column 1".to_owned(), None)];
+        assert_eq!(headers(cx), unsorted, "an unsorted header is just its name");
+
+        cx.update(|window, cx| {
+            state.update(cx, |state, cx| state.perform_sort(0, false, window, cx))
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(
+            headers(cx),
+            [
+                (
+                    "Column 0, sorted descending".to_owned(),
+                    Some(SortDirection::Descending)
+                ),
+                ("Column 1".to_owned(), None)
+            ]
+        );
     }
 
     struct WidthsDelegate;
