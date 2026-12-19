@@ -1,13 +1,15 @@
 use std::ops::Range;
 
-use gpui::{Along, Axis, Bounds, Context, ElementId, EventEmitter, IsZero, Pixels, Window, px};
+use gpui::{
+    Along, Axis, Bounds, Context, ElementId, EventEmitter, FocusHandle, IsZero, Pixels, Window, px,
+};
 
 mod panel;
 mod resize_handle;
 pub use panel::*;
 pub use resize_handle::{
-    HandleEdge, ResizeHandle, ResizeHandleContext, ResizeHandleRenderer, ResizeHandleState,
-    resize_handle,
+    HandleEdge, HandleStepper, ResizeHandle, ResizeHandleContext, ResizeHandleRenderer,
+    ResizeHandleState, resize_handle,
 };
 
 #[doc(hidden)]
@@ -37,6 +39,8 @@ pub struct ResizableState {
     sizes: Vec<Pixels>,
     resizing_panel_ix: Option<usize>,
     bounds: Bounds<Pixels>,
+    /// What the keyboard focuses on each divider, made when a group first asks and kept for the state's life.
+    handle_focus: Vec<FocusHandle>,
 }
 
 impl Default for ResizableState {
@@ -47,11 +51,28 @@ impl Default for ResizableState {
             sizes: vec![],
             resizing_panel_ix: None,
             bounds: Bounds::default(),
+            handle_focus: vec![],
         }
     }
 }
 
 impl ResizableState {
+    /// Whether the keyboard is on one of the dividers: they leave the tree with their panel, so the owner moves the
+    /// focus elsewhere before it is hidden.
+    pub fn holds_focus(&self, window: &Window) -> bool {
+        self.handle_focus
+            .iter()
+            .any(|focus| focus.is_focused(window))
+    }
+
+    /// The focus handle of the divider after panel `ix`.
+    pub(crate) fn handle_focus(&mut self, ix: usize, cx: &mut Context<Self>) -> FocusHandle {
+        while self.handle_focus.len() <= ix {
+            self.handle_focus.push(cx.focus_handle());
+        }
+        self.handle_focus[ix].clone()
+    }
+
     /// Get the size of the panels.
     pub fn sizes(&self) -> &Vec<Pixels> {
         &self.sizes
@@ -442,18 +463,7 @@ impl ResizableState {
         let Some(next) = self.next_visible_panel(ix) else {
             return;
         };
-        // The pointer position is relative to the last layout, not the flex basis.
-        let mut sizes: Vec<_> = self
-            .panels
-            .iter()
-            .map(|panel| {
-                if panel.hidden {
-                    px(0.)
-                } else {
-                    panel.bounds.size.along(self.axis)
-                }
-            })
-            .collect();
+        let mut sizes = self.laid_out_sizes();
         let delta = size - sizes[ix];
         if delta > px(0.) {
             self.transfer_size(&mut sizes, ix, next..self.panels.len(), delta);
@@ -489,6 +499,38 @@ impl ResizableState {
             self.sizes = sizes;
             cx.notify();
         }
+    }
+
+    /// The pointer position is relative to the last layout, not the flex basis.
+    fn laid_out_sizes(&self) -> Vec<Pixels> {
+        self.panels
+            .iter()
+            .map(|panel| {
+                if panel.hidden {
+                    px(0.)
+                } else {
+                    panel.bounds.size.along(self.axis)
+                }
+            })
+            .collect()
+    }
+
+    /// Where the divider after panel `ix` stands, and how far a drag could take it either way: the same moves
+    /// `resize_panel_at_handle` makes, asked for the most they can give.
+    pub(crate) fn handle_span(&self, ix: usize) -> (Pixels, Range<Pixels>) {
+        let sizes = self.laid_out_sizes();
+        let here = sizes.get(ix).copied().unwrap_or_default();
+        let Some(next) = self
+            .next_visible_panel(ix)
+            .filter(|_| !self.panels[ix].hidden)
+        else {
+            return (here, here..here);
+        };
+        let mut grown = sizes.clone();
+        self.transfer_size(&mut grown, ix, next..self.panels.len(), Pixels::MAX);
+        let mut shrunk = sizes;
+        self.transfer_size(&mut shrunk, next, (0..=ix).rev(), Pixels::MAX);
+        (here, shrunk[ix]..grown[ix])
     }
 
     fn transfer_size(
@@ -1870,5 +1912,99 @@ mod tests {
             assert!(state.is_resizing());
             assert_eq!(state.sizes(), &vec![px(220.), px(180.)]);
         });
+    }
+
+    struct KeyboardHarness {
+        state: gpui::Entity<ResizableState>,
+        resizes: Rc<Cell<usize>>,
+    }
+
+    impl Render for KeyboardHarness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().w(px(400.)).h(px(100.)).child(
+                h_resizable("keyboard")
+                    .with_state(&self.state)
+                    .keyboard_resize("Panes", px(20.))
+                    .on_resize({
+                        let resizes = self.resizes.clone();
+                        move |_, _, _| resizes.set(resizes.get() + 1)
+                    })
+                    .child(
+                        resizable_panel()
+                            .size(px(150.))
+                            .size_range(px(140.)..px(300.))
+                            .child(div().size_full()),
+                    )
+                    .child(resizable_panel().size(px(250.)).child(div().size_full())),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn the_arrow_keys_move_a_focused_divider_within_its_range(cx: &mut TestAppContext) {
+        let state = cx.update(|cx| cx.new(|_| ResizableState::default()));
+        let resizes = Rc::new(Cell::new(0));
+        let (_, cx) = cx.add_window_view({
+            let (state, resizes) = (state.clone(), resizes.clone());
+            move |_, _| KeyboardHarness { state, resizes }
+        });
+        assert!(cx.activate_a11y());
+        let redraw = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        redraw(cx);
+        redraw(cx);
+        let splitter = |cx: &mut VisualTestContext| {
+            let updates = cx.a11y_tree_updates();
+            let last = updates.last().expect("a tree update after activation");
+            last.nodes
+                .iter()
+                .find(|(_, node)| node.role() == gpui::Role::Splitter)
+                .map(|(_, node)| {
+                    (
+                        node.label().unwrap_or_default().to_owned(),
+                        node.numeric_value(),
+                        node.min_numeric_value(),
+                        node.max_numeric_value(),
+                    )
+                })
+        };
+        assert_eq!(
+            splitter(cx),
+            Some(("Panes".to_owned(), Some(150.), Some(140.), Some(300.))),
+            "the divider says where it stands and how far it can go"
+        );
+
+        let focus = state.update(cx, |state, cx| state.handle_focus(0, cx));
+        cx.update(|window, cx| focus.focus(window, cx));
+        redraw(cx);
+        assert!(cx.update(|window, cx| state.read(cx).holds_focus(window)));
+
+        let press = |key: &str, cx: &mut VisualTestContext| {
+            cx.simulate_keystrokes(key);
+            redraw(cx);
+            redraw(cx);
+        };
+        press("right", cx);
+        state.read_with(cx, |state, _| {
+            assert_eq!(state.sizes(), &vec![px(170.), px(230.)]);
+        });
+        assert_eq!(resizes.get(), 1, "a key ends a resize as a drag's end does");
+        assert_eq!(splitter(cx).and_then(|node| node.1), Some(170.));
+
+        press("left", cx);
+        press("left", cx);
+        press("left", cx);
+        state.read_with(cx, |state, _| {
+            assert_eq!(
+                state.sizes(),
+                &vec![px(140.), px(260.)],
+                "the range stops it"
+            );
+        });
+        assert_eq!(resizes.get(), 3, "a key that moves nothing resizes nothing");
+
+        press("up", cx);
+        assert_eq!(resizes.get(), 3, "a key across the axis is left alone");
     }
 }
