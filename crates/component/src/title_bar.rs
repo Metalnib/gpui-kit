@@ -585,6 +585,9 @@ impl RenderOnce for TitleBar {
                         .justify_between()
                         .flex_shrink_0()
                         .flex_1()
+                        // Else a child wider than the window pushes the controls out of it.
+                        .min_w_0()
+                        .overflow_hidden()
                         .when(!is_web, |this| {
                             this.window_control_area(WindowControlArea::Drag)
                                 .when(is_linux && window.is_fullscreen(), |this| {
