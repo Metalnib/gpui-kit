@@ -30,6 +30,8 @@ pub struct AppMenuBar {
     selected_index: Option<usize>,
     action_context: Option<FocusHandle>,
     scroll_handle: ScrollHandle,
+    /// The menus changed while one was open: they reload when it closes.
+    reload_pending: bool,
 }
 
 impl AppMenuBar {
@@ -41,6 +43,7 @@ impl AppMenuBar {
                 action_context: None,
                 menus: Vec::new(),
                 scroll_handle: ScrollHandle::new(),
+                reload_pending: false,
             };
             this.reload(cx);
             this
@@ -48,7 +51,15 @@ impl AppMenuBar {
     }
 
     /// Reload the menus from the app.
+    ///
+    /// While a menu is open the reload waits until it closes, so the menu does
+    /// not close under the user's hand.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
+        if self.is_active() {
+            self.reload_pending = true;
+            return;
+        }
+        self.reload_pending = false;
         let menu_bar = cx.entity();
         let menus: Vec<Menu> = GlobalState::global(cx)
             .app_menus()
@@ -111,11 +122,19 @@ impl AppMenuBar {
         }
 
         self.selected_index = ix;
+        if ix.is_none() && self.reload_pending {
+            self.reload(cx);
+        }
         cx.notify();
     }
 
     #[inline]
     fn has_activated_menu(&self) -> bool {
+        self.selected_index.is_some()
+    }
+
+    /// Whether the user is in the bar: its menus wait to reload until they leave.
+    fn is_active(&self) -> bool {
         self.selected_index.is_some()
     }
 }
@@ -349,6 +368,7 @@ mod tests {
                     selected_index: None,
                     action_context: None,
                     scroll_handle: ScrollHandle::new(),
+                    reload_pending: false,
                 }),
                 first_focus,
                 second_focus,
