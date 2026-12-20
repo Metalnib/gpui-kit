@@ -14,6 +14,7 @@ use gpui::{
     Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription, Window,
     anchored, deferred, div, prelude::FluentBuilder, px,
 };
+use gpui_base::TestSupportExt as _;
 
 const CONTEXT: &str = "AppMenuBar";
 pub fn init(cx: &mut App) {
@@ -29,6 +30,7 @@ pub struct AppMenuBar {
     menus: Vec<Entity<AppMenu>>,
     selected_index: Option<usize>,
     action_context: Option<FocusHandle>,
+    accessibility_label: SharedString,
     scroll_handle: ScrollHandle,
     /// The menus changed while one was open: they reload when it closes.
     reload_pending: bool,
@@ -41,6 +43,7 @@ impl AppMenuBar {
             let mut this = Self {
                 selected_index: None,
                 action_context: None,
+                accessibility_label: "Menu bar".into(),
                 menus: Vec::new(),
                 scroll_handle: ScrollHandle::new(),
                 reload_pending: false,
@@ -70,6 +73,16 @@ impl AppMenuBar {
             .collect();
         self.selected_index = None;
         self.action_context = None;
+        cx.notify();
+    }
+
+    /// Set the bar's name for assistive technology, "Menu bar" by default.
+    pub fn set_accessibility_label(
+        &mut self,
+        label: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        self.accessibility_label = label.into();
         cx.notify();
     }
 
@@ -145,6 +158,7 @@ impl Render for AppMenuBar {
                 h_flex()
                     .id("app-menu-bar")
                     .role(Role::MenuBar)
+                    .aria_label(self.accessibility_label.clone())
                     .key_context(CONTEXT)
                     .on_action(cx.listener(Self::on_move_left))
                     .on_action(cx.listener(Self::on_move_right))
@@ -154,6 +168,7 @@ impl Render for AppMenuBar {
                     .overflow_x_scroll()
                     .lock_scroll_axis()
                     .track_scroll(&self.scroll_handle)
+                    .test_support()
                     .children(self.menus.clone()),
             )
             .child(ScrollableMask::vertical_wheel(&self.scroll_handle))
@@ -306,6 +321,7 @@ impl Render for AppMenu {
                     .py_0p5()
                     .compact()
                     .ghost()
+                    .role(Role::MenuItem)
                     .label(self.name.clone())
                     .open(is_open)
                     .on_mouse_down(
@@ -373,6 +389,7 @@ mod tests {
                     menus: Vec::new(),
                     selected_index: None,
                     action_context: None,
+                    accessibility_label: "Menu bar".into(),
                     scroll_handle: ScrollHandle::new(),
                     reload_pending: false,
                 }),
