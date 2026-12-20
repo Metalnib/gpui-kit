@@ -1,6 +1,6 @@
 use crate::beyond_window::ExtendBeyondWindow as _;
 use crate::{
-    InteractiveElementExt as _, Selectable, Sizable,
+    ElementExt as _, InteractiveElementExt as _, Selectable, Sizable,
     actions::{Cancel, SelectLeft, SelectRight},
     button::{Button, ButtonVariants},
     global_state::GlobalState,
@@ -10,13 +10,23 @@ use crate::{
 };
 use gpui::{
     App, AppContext as _, ClickEvent, Context, DismissEvent, Entity, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, KeyBinding, Menu, MouseButton, ParentElement, Render,
-    Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription, Window,
-    anchored, deferred, div, prelude::FluentBuilder, px,
+    InteractiveElement as _, IntoElement, KeyBinding, Menu, MouseButton, ParentElement, Pixels,
+    Rems, Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
+    Subscription, Window, anchored, deferred, div, prelude::FluentBuilder, px, rems,
 };
 use gpui_base::TestSupportExt as _;
 
 const CONTEXT: &str = "AppMenuBar";
+
+/// The gap `snap_to_window_with_margin` keeps between an open menu and the window's edges.
+const WINDOW_MARGIN: Pixels = px(8.);
+
+/// The gap under a title that its menu opens at, and that `room_below` leaves out.
+const MENU_GAP: Rems = rems(0.25);
+
+/// A short window still gets a menu tall enough to scroll through.
+const MIN_ROOM: Pixels = px(120.);
+
 pub fn init(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("escape", Cancel, Some(CONTEXT)),
@@ -182,6 +192,8 @@ pub(super) struct AppMenu {
     name: SharedString,
     menu: Menu,
     popup_menu: Option<Entity<PopupMenu>>,
+    /// Where the title ends, from its last paint: its menu takes the room below.
+    title_bottom: Pixels,
 
     _subscription: Option<Subscription>,
 }
@@ -200,7 +212,16 @@ impl AppMenu {
             name,
             menu: menu.clone(),
             popup_menu: None,
+            title_bottom: Pixels::ZERO,
             _subscription: None,
+        })
+    }
+
+    /// The height the menu fills before it scrolls; `None` until the title has been painted.
+    fn room_below(&self, window: &Window) -> Option<Pixels> {
+        let gap = MENU_GAP.to_pixels(window.rem_size());
+        (self.title_bottom > Pixels::ZERO).then(|| {
+            (window.viewport_size().height - self.title_bottom - gap - WINDOW_MARGIN).max(MIN_ROOM)
         })
     }
 
@@ -240,6 +261,11 @@ impl AppMenu {
                 menu.clone()
             }
         };
+
+        // On every frame, so a window resized with the menu open moves the cap with it.
+        if let Some(room) = self.room_below(window) {
+            popup_menu.update(cx, |menu, _| menu.set_max_h(room));
+        }
 
         let focus_handle = popup_menu.read(cx).focus_handle(cx);
         if !focus_handle.contains_focused(window, cx) {
@@ -309,9 +335,13 @@ impl Render for AppMenu {
             self._subscription = None;
         }
 
+        let this = cx.entity();
         div()
             .id(self.ix)
             .relative()
+            .on_prepaint(move |bounds, _, cx| {
+                this.update(cx, |this, _| this.title_bottom = bounds.bottom());
+            })
             .child(
                 Button::new("menu")
                     .small()
@@ -338,12 +368,12 @@ impl Render for AppMenu {
                     deferred(
                         anchored()
                             .anchor(gpui::Anchor::TopLeft)
-                            .snap_to_window_with_margin(px(8.))
+                            .snap_to_window_with_margin(WINDOW_MARGIN)
                             .child(
                                 div()
                                     .size_full()
                                     .occlude()
-                                    .top_1()
+                                    .top(MENU_GAP)
                                     .child(self.build_popup_menu(window, cx)),
                             ),
                     )

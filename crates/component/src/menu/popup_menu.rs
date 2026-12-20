@@ -31,6 +31,9 @@ const SCROLL_TO_CHECKED_FRAMES: u8 = 4;
 /// menus, so this is the point at which a menu has to become one.
 const SCROLLABLE_ITEM_COUNT: usize = 20;
 
+/// A scrolling menu's end padding: the thumb stands 4px in and is up to 8px wide.
+const SCROLLBAR_ROOM: Pixels = px(12.);
+
 pub fn init(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("enter", Confirm { secondary: false }, Some(CONTEXT)),
@@ -371,6 +374,8 @@ pub struct PopupMenu {
     /// The parent menu of this menu, if this is a submenu
     parent_menu: Option<WeakEntity<Self>>,
     scrollable: bool,
+    /// The cap came from `set_max_h`: content taller than it makes the menu scroll.
+    scroll_past_max: bool,
     /// Frames left to scroll the checked item into view on open. Zero once
     /// done, so the user's scrolling is not overridden afterwards.
     scroll_to_checked_frames: u8,
@@ -423,6 +428,7 @@ impl PopupMenu {
             checkable: HashSet::new(),
             bounds: Bounds::default(),
             scrollable: false,
+            scroll_past_max: false,
             scroll_to_checked_frames: SCROLL_TO_CHECKED_FRAMES,
             scroll_handle: ScrollHandle::default(),
             external_link_icon: true,
@@ -532,6 +538,12 @@ impl PopupMenu {
     pub fn max_h(mut self, height: impl Into<Pixels>) -> Self {
         self.max_height = Some(height.into());
         self
+    }
+
+    /// Cap a built menu, as the app menu bar does on every frame one is open.
+    pub(crate) fn set_max_h(&mut self, height: Pixels) {
+        self.max_height = Some(height);
+        self.scroll_past_max = true;
     }
 
     /// Set the menu to be scrollable to show vertical scrollbar.
@@ -1804,7 +1816,8 @@ impl Render for PopupMenu {
                         None => this.max_w(rems(31.25)),
                     })
                     .when(self.scrollable, |this| {
-                        this.max_h(max_height)
+                        this.pr(SCROLLBAR_ROOM)
+                            .max_h(max_height)
                             .overflow_y_scroll()
                             .track_scroll(&self.scroll_handle)
                     })
@@ -1833,6 +1846,11 @@ impl Render for PopupMenu {
             .on_prepaint(move |bounds, _, cx| {
                 view.update(cx, |menu, cx| {
                     menu.bounds = bounds;
+                    let over = menu.max_height.is_some_and(|max| bounds.size.height > max);
+                    if menu.scroll_past_max && !menu.scrollable && over {
+                        menu.scrollable = true;
+                        cx.notify();
+                    }
                     if let Some(parent) = menu.parent_menu.as_ref().and_then(|p| p.upgrade()) {
                         menu.side = side_of(bounds, parent.read(cx).bounds);
                     }
