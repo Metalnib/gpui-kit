@@ -14,6 +14,7 @@ use gpui::{
     Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription, Window,
     anchored, deferred, div, prelude::FluentBuilder, px,
 };
+use gpui_base::TestSupportExt as _;
 
 const CONTEXT: &str = "AppMenuBar";
 pub fn init(cx: &mut App) {
@@ -148,6 +149,7 @@ impl Render for AppMenuBar {
                 h_flex()
                     .id("app-menu-bar")
                     .role(Role::MenuBar)
+                    .aria_label("Menu bar")
                     .key_context(CONTEXT)
                     .on_action(cx.listener(Self::on_move_left))
                     .on_action(cx.listener(Self::on_move_right))
@@ -157,6 +159,7 @@ impl Render for AppMenuBar {
                     .overflow_x_scroll()
                     .lock_scroll_axis()
                     .track_scroll(&self.scroll_handle)
+                    .test_support()
                     .children(self.menus.clone()),
             )
             .child(ScrollableMask::vertical_wheel(&self.scroll_handle))
@@ -306,6 +309,7 @@ impl Render for AppMenu {
                     .py_0p5()
                     .compact()
                     .ghost()
+                    .role(Role::MenuItem)
                     .label(self.name.clone())
                     .open(is_open)
                     .on_mouse_down(
