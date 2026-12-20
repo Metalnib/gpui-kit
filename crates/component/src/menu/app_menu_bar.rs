@@ -1,7 +1,9 @@
+use std::collections::HashMap;
+
 use crate::beyond_window::ExtendBeyondWindow as _;
 use crate::{
     ElementExt as _, InteractiveElementExt as _, Selectable, Sizable,
-    actions::{Cancel, SelectLeft, SelectRight},
+    actions::{Cancel, Confirm, SelectDown, SelectLeft, SelectRight, SelectUp},
     button::{Button, ButtonVariants},
     global_state::GlobalState,
     h_flex,
@@ -10,9 +12,10 @@ use crate::{
 };
 use gpui::{
     App, AppContext as _, ClickEvent, Context, DismissEvent, Entity, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, KeyBinding, Menu, MouseButton, ParentElement, Pixels,
-    Rems, Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
-    Subscription, Window, anchored, deferred, div, prelude::FluentBuilder, px, rems,
+    Global, InteractiveElement as _, IntoElement, KeyBinding, KeystrokeEvent, Menu, MouseButton,
+    ParentElement, Pixels, Rems, Render, Role, ScrollHandle, SharedString,
+    StatefulInteractiveElement, Styled, Subscription, WeakEntity, Window, WindowId, anchored,
+    deferred, div, prelude::FluentBuilder, px, rems,
 };
 use gpui_base::TestSupportExt as _;
 
@@ -29,21 +32,70 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("escape", Cancel, Some(CONTEXT)),
         KeyBinding::new("left", SelectLeft, Some(CONTEXT)),
         KeyBinding::new("right", SelectRight, Some(CONTEXT)),
+        KeyBinding::new("down", SelectDown, Some(CONTEXT)),
+        KeyBinding::new("up", SelectUp, Some(CONTEXT)),
+        KeyBinding::new("enter", Confirm { secondary: false }, Some(CONTEXT)),
     ]);
+    if !cx.has_global::<MenuBars>() {
+        cx.set_global(MenuBars::default());
+        // Before any key binding, so Alt and F10 reach the bar wherever the focus is in the window.
+        cx.intercept_keystrokes(on_keystroke).detach();
+    }
+}
+
+/// Each window's menu bar, for the keyboard access that does not depend on the focus.
+#[derive(Default)]
+struct MenuBars(HashMap<WindowId, WeakEntity<AppMenuBar>>);
+
+impl Global for MenuBars {}
+
+fn bar_of(window: &Window, cx: &App) -> Option<Entity<AppMenuBar>> {
+    cx.try_global::<MenuBars>()?
+        .0
+        .get(&window.window_handle().window_id())?
+        .upgrade()
+}
+
+/// A lone Alt tap or F10 gives the bar the keyboard, as Windows menus do.
+fn on_keystroke(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
+    let Some(bar) = bar_of(window, cx) else {
+        return;
+    };
+    let keystroke = &event.keystroke;
+    let modifiers = &keystroke.modifiers;
+    let key = keystroke.key.as_str();
+    let bare = !(modifiers.control || modifiers.alt || modifiers.shift || modifiers.platform);
+    // GPUI sends a lone Alt, released with no other input, as the keystroke "alt".
+    if bare && (key == "alt" || key == "f10") {
+        bar.update(cx, |bar, cx| bar.toggle_keyboard(window, cx));
+        if key == "f10" {
+            cx.stop_propagation();
+        }
+    }
 }
 
 /// The application menu bar, for Windows and Linux.
 pub struct AppMenuBar {
     menus: Vec<Entity<AppMenu>>,
+    /// The open menu.
     selected_index: Option<usize>,
     action_context: Option<FocusHandle>,
     scroll_handle: ScrollHandle,
+    focus_handle: FocusHandle,
+    /// The bar has the keyboard (Alt tapped or F10), and `cursor` is the title the keys act on.
+    keyboard: bool,
+    cursor: Option<usize>,
     /// The menus changed while one was open: they reload when it closes.
     reload_pending: bool,
+    focus_out: Option<Subscription>,
 }
 
 impl AppMenuBar {
     /// Create a new app menu bar.
+    ///
+    /// Once rendered in a window, a lone Alt tap or F10 there gives the bar the
+    /// keyboard: Left and Right move along the titles, Down, Up and Enter open
+    /// one, and a second Alt or F10, or Escape, gives the focus back.
     pub fn new(cx: &mut App) -> Entity<Self> {
         cx.new(|cx| {
             let mut this = Self {
@@ -51,7 +103,11 @@ impl AppMenuBar {
                 action_context: None,
                 menus: Vec::new(),
                 scroll_handle: ScrollHandle::new(),
+                focus_handle: cx.focus_handle(),
+                keyboard: false,
+                cursor: None,
                 reload_pending: false,
+                focus_out: None,
             };
             this.reload(cx);
             this
@@ -60,8 +116,8 @@ impl AppMenuBar {
 
     /// Reload the menus from the app.
     ///
-    /// While a menu is open the reload waits until it closes, so the menu does
-    /// not close under the user's hand.
+    /// While a menu is open, or the keyboard has the bar, the reload waits until
+    /// it lets go, so the menu does not close under the user's hand.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         if self.is_active() {
             self.reload_pending = true;
@@ -81,37 +137,96 @@ impl AppMenuBar {
             .collect();
         self.selected_index = None;
         self.action_context = None;
+        self.cursor = None;
         cx.notify();
     }
 
     fn on_move_left(&mut self, _: &SelectLeft, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(selected_index) = self.selected_index else {
+        let Some(at) = self.selected_index.or(self.cursor) else {
             return;
         };
 
-        let new_ix = if selected_index == 0 {
+        let new_ix = if at == 0 {
             self.menus.len().saturating_sub(1)
         } else {
-            selected_index.saturating_sub(1)
+            at.saturating_sub(1)
         };
-        self.set_selected_index(Some(new_ix), window, cx);
+        self.move_to(new_ix, window, cx);
     }
 
     fn on_move_right(&mut self, _: &SelectRight, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(selected_index) = self.selected_index else {
+        let Some(at) = self.selected_index.or(self.cursor) else {
             return;
         };
 
-        let new_ix = if selected_index + 1 >= self.menus.len() {
+        let new_ix = if at + 1 >= self.menus.len() {
             0
         } else {
-            selected_index + 1
+            at + 1
         };
-        self.set_selected_index(Some(new_ix), window, cx);
+        self.move_to(new_ix, window, cx);
+    }
+
+    /// Moves to another title: an open menu follows, and with none open only
+    /// the keyboard's cursor moves.
+    fn move_to(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selected_index.is_some() {
+            self.set_selected_index(Some(ix), window, cx);
+        } else {
+            self.cursor = Some(ix);
+            cx.notify();
+        }
     }
 
     fn on_cancel(&mut self, _: &Cancel, window: &mut Window, cx: &mut Context<Self>) {
         self.set_selected_index(None, window, cx);
+    }
+
+    /// Down, Up and Enter open the menu of the title the keyboard stands on.
+    fn on_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let (None, Some(ix)) = (self.selected_index, self.cursor) {
+            self.set_selected_index(Some(ix), window, cx);
+        }
+    }
+
+    /// Gives the bar the keyboard, on its first title, or takes it back: a
+    /// second Alt or F10 leaves the bar.
+    fn toggle_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.menus.is_empty() {
+            return;
+        }
+        if self.is_active() {
+            self.set_selected_index(None, window, cx);
+            return;
+        }
+        self.remember_focus(window, cx);
+        self.keyboard = true;
+        self.cursor = Some(0);
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Keeps the focus the bar interrupted, to give it back and to run the
+    /// menu's actions there.
+    fn remember_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.action_context.is_none() {
+            self.action_context = window
+                .focused(cx)
+                .filter(|focus| focus != &self.focus_handle);
+        }
+    }
+
+    /// The focus left the bar and its menus (a click elsewhere): the keyboard
+    /// is the app's again.
+    fn focus_left(&mut self, cx: &mut Context<Self>) {
+        self.selected_index = None;
+        self.action_context = None;
+        self.keyboard = false;
+        self.cursor = None;
+        if self.reload_pending {
+            self.reload(cx);
+        }
+        cx.notify();
     }
 
     fn set_selected_index(
@@ -120,13 +235,15 @@ impl AppMenuBar {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.selected_index.is_none() && ix.is_some() {
-            self.action_context = window.focused(cx);
-        } else if ix.is_none() {
-            if let Some(action_context) = self.action_context.as_ref() {
+        if ix.is_some() {
+            self.remember_focus(window, cx);
+            self.cursor = ix;
+        } else {
+            if let Some(action_context) = self.action_context.take() {
                 action_context.focus(window, cx);
             }
-            self.action_context = None;
+            self.keyboard = false;
+            self.cursor = None;
         }
 
         self.selected_index = ix;
@@ -141,14 +258,26 @@ impl AppMenuBar {
         self.selected_index.is_some()
     }
 
-    /// Whether the user is in the bar: its menus wait to reload until they leave.
+    /// Whether a menu is open or the keyboard has the bar: its menus wait to
+    /// reload until the user leaves.
     fn is_active(&self) -> bool {
-        self.selected_index.is_some()
+        self.keyboard || self.selected_index.is_some()
     }
 }
 
 impl Render for AppMenuBar {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.focus_out.is_none() {
+            let this = cx.entity().downgrade();
+            self.focus_out = Some(
+                window.on_focus_out(&self.focus_handle, cx, move |_, _, cx| {
+                    _ = this.update(cx, |bar, cx| bar.focus_left(cx));
+                }),
+            );
+        }
+        let (window_id, entity) = (window.window_handle().window_id(), cx.entity().downgrade());
+        cx.default_global::<MenuBars>().0.insert(window_id, entity);
+
         div()
             .relative()
             .size_full()
@@ -158,9 +287,15 @@ impl Render for AppMenuBar {
                     .role(Role::MenuBar)
                     .aria_label("Menu bar")
                     .key_context(CONTEXT)
+                    .track_focus(&self.focus_handle)
                     .on_action(cx.listener(Self::on_move_left))
                     .on_action(cx.listener(Self::on_move_right))
                     .on_action(cx.listener(Self::on_cancel))
+                    .on_action(
+                        cx.listener(|bar, _: &SelectDown, window, cx| bar.on_open(window, cx)),
+                    )
+                    .on_action(cx.listener(|bar, _: &SelectUp, window, cx| bar.on_open(window, cx)))
+                    .on_action(cx.listener(|bar, _: &Confirm, window, cx| bar.on_open(window, cx)))
                     .size_full()
                     .gap_x_1()
                     .overflow_x_scroll()
@@ -325,6 +460,8 @@ impl Render for AppMenu {
             self.popup_menu = None;
             self._subscription = None;
         }
+        let bar = self.menu_bar.read(cx);
+        let on_cursor = bar.keyboard && bar.cursor == Some(self.ix);
 
         let this = cx.entity();
         div()
@@ -340,8 +477,10 @@ impl Render for AppMenu {
                     .compact()
                     .ghost()
                     .role(Role::MenuItem)
+                    // The bar keeps the focus; the title the keys stand on is what a screen reader reads.
+                    .active_descendant(on_cursor && !is_open)
                     .label(self.name.clone())
-                    .open(is_open)
+                    .open(is_open || on_cursor)
                     .on_mouse_down(
                         MouseButton::Left,
                         window.listener_for(&cx.entity(), move |this, _, window, cx| {
@@ -403,12 +542,16 @@ mod tests {
             first_focus.focus(window, cx);
 
             TestRoot {
-                menu_bar: cx.new(|_| AppMenuBar {
+                menu_bar: cx.new(|cx| AppMenuBar {
                     menus: Vec::new(),
                     selected_index: None,
                     action_context: None,
                     scroll_handle: ScrollHandle::new(),
+                    focus_handle: cx.focus_handle(),
+                    keyboard: false,
+                    cursor: None,
                     reload_pending: false,
+                    focus_out: None,
                 }),
                 first_focus,
                 second_focus,
