@@ -30,6 +30,8 @@ pub struct AppMenuBar {
     selected_index: Option<usize>,
     action_context: Option<FocusHandle>,
     scroll_handle: ScrollHandle,
+    /// The menus changed while one was open: they reload when it closes.
+    reload_pending: bool,
 }
 
 impl AppMenuBar {
@@ -41,14 +43,20 @@ impl AppMenuBar {
                 action_context: None,
                 menus: Vec::new(),
                 scroll_handle: ScrollHandle::new(),
+                reload_pending: false,
             };
             this.reload(cx);
             this
         })
     }
 
-    /// Reload the menus from the app.
+    /// Reload the menus from the app; with a menu open, once it closes.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
+        if self.is_active() {
+            self.reload_pending = true;
+            return;
+        }
+        self.reload_pending = false;
         let menu_bar = cx.entity();
         let menus: Vec<Menu> = GlobalState::global(cx)
             .app_menus()
@@ -111,11 +119,19 @@ impl AppMenuBar {
         }
 
         self.selected_index = ix;
+        if ix.is_none() && self.reload_pending {
+            self.reload(cx);
+        }
         cx.notify();
     }
 
     #[inline]
     fn has_activated_menu(&self) -> bool {
+        self.selected_index.is_some()
+    }
+
+    /// Whether the user is in the bar: its menus wait to reload until they leave.
+    fn is_active(&self) -> bool {
         self.selected_index.is_some()
     }
 }
@@ -352,6 +368,7 @@ mod tests {
                     selected_index: None,
                     action_context: None,
                     scroll_handle: ScrollHandle::new(),
+                    reload_pending: false,
                 }),
                 first_focus,
                 second_focus,
@@ -381,6 +398,93 @@ mod tests {
             second_focus.focus(window, cx);
             menu_bar.set_selected_index(Some(0), window, cx);
             assert_eq!(menu_bar.action_context.as_ref(), Some(&second_focus));
+        });
+    }
+
+    gpui::actions!(app_menu_bar_test, [Handled, Unhandled]);
+
+    struct BarHost {
+        bar: Entity<AppMenuBar>,
+        focus: FocusHandle,
+    }
+
+    impl Render for BarHost {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .child(
+                    div()
+                        .id("content")
+                        .track_focus(&self.focus)
+                        .on_action(|_: &Handled, _, _| {})
+                        .size_10(),
+                )
+                .child(self.bar.clone())
+        }
+    }
+
+    fn menus(names: &[&str]) -> Vec<Menu> {
+        names
+            .iter()
+            .map(|name| Menu {
+                name: name.to_string().into(),
+                items: vec![
+                    gpui::MenuItem::action("Handled", Handled),
+                    gpui::MenuItem::action("Unhandled", Unhandled),
+                ],
+                disabled: false,
+            })
+            .collect()
+    }
+
+    /// A window with a focused element that handles `Handled`, beside a bar of `names`.
+    fn open_bar<'a>(
+        names: &[&str],
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<AppMenuBar>, &'a mut gpui::VisualTestContext) {
+        let menus = menus(names);
+        cx.update(|cx| {
+            crate::init(cx);
+            GlobalState::global_mut(cx).set_app_menus(menus);
+        });
+        let (host, cx) = cx.add_window_view(|window, cx| {
+            let focus = cx.focus_handle();
+            focus.focus(window, cx);
+            BarHost {
+                bar: AppMenuBar::new(cx),
+                focus,
+            }
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        (host.read_with(cx, |host, _| host.bar.clone()), cx)
+    }
+
+    fn redraw(cx: &mut gpui::VisualTestContext) {
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+    }
+
+    #[gpui::test]
+    fn a_reload_waits_for_the_open_menu_to_close(cx: &mut TestAppContext) {
+        let (bar, cx) = open_bar(&["File"], cx);
+        bar.update_in(cx, |bar, window, cx| {
+            bar.set_selected_index(Some(0), window, cx)
+        });
+        redraw(cx);
+        cx.update(|_, cx| GlobalState::global_mut(cx).set_app_menus(menus(&["File", "Edit"])));
+        bar.update_in(cx, |bar, window, cx| {
+            bar.reload(cx);
+            assert_eq!(bar.selected_index, Some(0), "the open menu stays open");
+            assert_eq!(bar.menus.len(), 1, "the reload waits");
+            bar.set_selected_index(None, window, cx);
+            assert_eq!(
+                bar.menus.len(),
+                2,
+                "the reload applies once the menu closes"
+            );
         });
     }
 }
