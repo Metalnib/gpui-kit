@@ -1050,8 +1050,9 @@ impl Render for NotificationList {
     ) -> impl IntoElement {
         let size = window.fully_visible_bounds().size;
         let settings = &cx.theme().notification;
-        let (placement, margins, width) =
+        let (placement, mut margins, width) =
             (settings.placement, settings.margins.clone(), settings.width);
+        margins.top += crate::root::WindowState::title_bar_offset(window, cx);
 
         let groups = self.grouped(cx);
         self.stacks
