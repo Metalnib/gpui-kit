@@ -12,8 +12,8 @@ use crate::{
 };
 use gpui::{
     App, AppContext as _, ClickEvent, Context, DismissEvent, Entity, FocusHandle, Focusable,
-    Global, InteractiveElement as _, IntoElement, KeyBinding, KeystrokeEvent, Menu, MouseButton,
-    ParentElement, Pixels, Rems, Render, Role, ScrollHandle, SharedString,
+    Global, InteractiveElement as _, IntoElement, KeyBinding, KeyDownEvent, KeystrokeEvent, Menu,
+    MouseButton, ParentElement, Pixels, Rems, Render, Role, ScrollHandle,
     StatefulInteractiveElement, Styled, Subscription, WeakEntity, Window, WindowId, anchored,
     deferred, div, prelude::FluentBuilder, px, rems,
 };
@@ -56,7 +56,8 @@ fn bar_of(window: &Window, cx: &App) -> Option<Entity<AppMenuBar>> {
         .upgrade()
 }
 
-/// A lone Alt tap or F10 gives the bar the keyboard, as Windows menus do.
+/// A lone Alt tap or F10 gives the bar the keyboard, and Alt with a title's
+/// mnemonic opens that menu, as Windows menus do.
 fn on_keystroke(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
     let Some(bar) = bar_of(window, cx) else {
         return;
@@ -71,6 +72,64 @@ fn on_keystroke(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
         if key == "f10" {
             cx.stop_propagation();
         }
+    } else if modifiers.alt && !(modifiers.control || modifiers.shift || modifiers.platform) {
+        if bar.update(cx, |bar, cx| bar.open_mnemonic(key, window, cx)) {
+            cx.stop_propagation();
+        }
+    }
+}
+
+/// A menu title split at its `&` marker: "&File" has the mnemonic F, and "&&"
+/// is a literal ampersand.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Title {
+    before: String,
+    mnemonic: Option<String>,
+    after: String,
+}
+
+impl Title {
+    fn parse(name: &str) -> Self {
+        let (mut before, mut mnemonic, mut after) = (String::new(), None, String::new());
+        let mut chars = name.chars().peekable();
+        while let Some(c) = chars.next() {
+            let text = if mnemonic.is_none() {
+                &mut before
+            } else {
+                &mut after
+            };
+            if c != '&' {
+                text.push(c);
+            } else if chars.peek() == Some(&'&') {
+                chars.next();
+                text.push('&');
+            } else if mnemonic.is_none()
+                && let Some(next) = chars.next()
+            {
+                mnemonic = Some(next.to_string());
+            }
+        }
+        Self {
+            before,
+            mnemonic,
+            after,
+        }
+    }
+
+    /// The title without its marker: what is drawn and what a screen reader says.
+    fn plain(&self) -> String {
+        format!(
+            "{}{}{}",
+            self.before,
+            self.mnemonic.as_deref().unwrap_or_default(),
+            self.after
+        )
+    }
+
+    fn is_opened_by(&self, key: &str) -> bool {
+        self.mnemonic
+            .as_deref()
+            .is_some_and(|mnemonic| mnemonic.to_lowercase() == key.to_lowercase())
     }
 }
 
@@ -82,9 +141,11 @@ pub struct AppMenuBar {
     action_context: Option<FocusHandle>,
     scroll_handle: ScrollHandle,
     focus_handle: FocusHandle,
-    /// The bar has the keyboard (Alt tapped or F10), and `cursor` is the title the keys act on.
+    /// The bar has the keyboard (Alt, F10 or a mnemonic); `cursor` is the title the keys act on.
     keyboard: bool,
     cursor: Option<usize>,
+    /// Alt is down: the mnemonics show.
+    alt_held: bool,
     /// The menus changed while one was open: they reload when it closes.
     reload_pending: bool,
     focus_out: Option<Subscription>,
@@ -96,6 +157,12 @@ impl AppMenuBar {
     /// Once rendered in a window, a lone Alt tap or F10 there gives the bar the
     /// keyboard: Left and Right move along the titles, Down, Up and Enter open
     /// one, and a second Alt or F10, or Escape, gives the focus back.
+    ///
+    /// A title may mark its mnemonic with `&` (`"&File"`; `"&&"` is a literal
+    /// ampersand): Alt with that letter opens the menu from anywhere in the
+    /// window, and so does the letter alone once the bar has the keyboard. The
+    /// letter is underlined while the bar is in use or Alt is held (see
+    /// [`AppMenuBar::set_alt_held`]).
     pub fn new(cx: &mut App) -> Entity<Self> {
         cx.new(|cx| {
             let mut this = Self {
@@ -106,6 +173,7 @@ impl AppMenuBar {
                 focus_handle: cx.focus_handle(),
                 keyboard: false,
                 cursor: None,
+                alt_held: false,
                 reload_pending: false,
                 focus_out: None,
             };
@@ -139,6 +207,48 @@ impl AppMenuBar {
         self.action_context = None;
         self.cursor = None;
         cx.notify();
+    }
+
+    /// Tell the bar whether Alt is down, so the titles underline their
+    /// mnemonics while it is. The window's modifier handling calls this on
+    /// every modifier change.
+    pub fn set_alt_held(&mut self, held: bool, cx: &mut Context<Self>) {
+        if self.alt_held != held {
+            self.alt_held = held;
+            cx.notify();
+        }
+    }
+
+    /// Whether the titles underline their mnemonics.
+    fn mnemonics_visible(&self) -> bool {
+        self.alt_held || self.is_active()
+    }
+
+    /// Opens the menu whose title has `key` as its mnemonic; whether one did.
+    fn open_mnemonic(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let found = self
+            .menus
+            .iter()
+            .position(|menu| menu.read(cx).title.is_opened_by(key));
+        let Some(ix) = found else {
+            return false;
+        };
+        self.keyboard = true;
+        self.set_selected_index(Some(ix), window, cx);
+        true
+    }
+
+    /// With the keyboard on the bar and no menu open, a title's mnemonic letter
+    /// opens it.
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let modifiers = &event.keystroke.modifiers;
+        if self.keyboard
+            && self.selected_index.is_none()
+            && !(modifiers.control || modifiers.platform || modifiers.function)
+            && self.open_mnemonic(&event.keystroke.key, window, cx)
+        {
+            cx.stop_propagation();
+        }
     }
 
     fn on_move_left(&mut self, _: &SelectLeft, window: &mut Window, cx: &mut Context<Self>) {
@@ -288,6 +398,7 @@ impl Render for AppMenuBar {
                     .aria_label("Menu bar")
                     .key_context(CONTEXT)
                     .track_focus(&self.focus_handle)
+                    .on_key_down(cx.listener(Self::on_key_down))
                     .on_action(cx.listener(Self::on_move_left))
                     .on_action(cx.listener(Self::on_move_right))
                     .on_action(cx.listener(Self::on_cancel))
@@ -312,7 +423,7 @@ impl Render for AppMenuBar {
 pub(super) struct AppMenu {
     menu_bar: Entity<AppMenuBar>,
     ix: usize,
-    name: SharedString,
+    title: Title,
     menu: Menu,
     popup_menu: Option<Entity<PopupMenu>>,
     /// Where the title ends, from its last paint: its menu takes the room below.
@@ -328,11 +439,11 @@ impl AppMenu {
         menu_bar: Entity<AppMenuBar>,
         cx: &mut App,
     ) -> Entity<Self> {
-        let name = menu.name.clone();
+        let title = Title::parse(&menu.name);
         cx.new(|_| Self {
             ix,
             menu_bar,
-            name,
+            title,
             menu: menu.clone(),
             popup_menu: None,
             title_bottom: Pixels::ZERO,
@@ -365,7 +476,7 @@ impl AppMenu {
         let popup_menu = match self.popup_menu.as_ref() {
             None => {
                 let items = self.menu.items.clone();
-                let name = self.name.clone();
+                let name = self.title.plain();
                 let context = action_context.clone();
                 let popup_menu = PopupMenu::build(window, cx, |menu, window, cx| {
                     menu.accessibility_label(name)
@@ -462,6 +573,8 @@ impl Render for AppMenu {
         }
         let bar = self.menu_bar.read(cx);
         let on_cursor = bar.keyboard && bar.cursor == Some(self.ix);
+        let underline = bar.mnemonics_visible();
+        let title = &self.title;
 
         let this = cx.entity();
         div()
@@ -477,9 +590,19 @@ impl Render for AppMenu {
                     .compact()
                     .ghost()
                     .role(Role::MenuItem)
-                    // The bar keeps the focus; the title the keys stand on is what a screen reader reads.
+                    // The bar keeps the focus; a screen reader reads the title the keys stand on.
                     .active_descendant(on_cursor && !is_open)
-                    .label(self.name.clone())
+                    .accessibility_label(title.plain())
+                    .child(
+                        h_flex()
+                            .child(title.before.clone())
+                            .children(title.mnemonic.clone().map(|mnemonic| {
+                                div()
+                                    .when(underline, |this| this.underline())
+                                    .child(mnemonic)
+                            }))
+                            .child(title.after.clone()),
+                    )
                     .open(is_open || on_cursor)
                     .on_mouse_down(
                         MouseButton::Left,
@@ -550,6 +673,7 @@ mod tests {
                     focus_handle: cx.focus_handle(),
                     keyboard: false,
                     cursor: None,
+                    alt_held: false,
                     reload_pending: false,
                     focus_out: None,
                 }),

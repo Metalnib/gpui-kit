@@ -47,6 +47,16 @@ fn update_app_menu(title: impl Into<SharedString>, app_menu_bar: Entity<AppMenuB
     })
 }
 
+/// A menu title with its `&` mnemonic, which the drawn menu bar of Windows and Linux underlines;
+/// macOS menus have none.
+fn menu_title(name: &str) -> SharedString {
+    if cfg!(target_os = "macos") {
+        name.replace('&', "").into()
+    } else {
+        SharedString::from(name.to_string())
+    }
+}
+
 fn build_menus(title: impl Into<SharedString>, cx: &App) -> Vec<Menu> {
     vec![
         Menu {
@@ -73,7 +83,7 @@ fn build_menus(title: impl Into<SharedString>, cx: &App) -> Vec<Menu> {
             disabled: false,
         },
         Menu {
-            name: "Edit".into(),
+            name: menu_title("&Edit"),
             items: vec![
                 MenuItem::action("Undo", gpui_kit::component::input::Undo),
                 MenuItem::action("Redo", gpui_kit::component::input::Redo),
@@ -99,7 +109,7 @@ fn build_menus(title: impl Into<SharedString>, cx: &App) -> Vec<Menu> {
             disabled: false,
         },
         Menu {
-            name: "Go".into(),
+            name: menu_title("&Go"),
             items: vec![
                 MenuItem::action("Go to...", OpenCommandPalette),
                 MenuItem::action("Themes...", SelectTheme),
@@ -107,7 +117,7 @@ fn build_menus(title: impl Into<SharedString>, cx: &App) -> Vec<Menu> {
             disabled: false,
         },
         Menu {
-            name: "Help".into(),
+            name: menu_title("&Help"),
             items: vec![
                 MenuItem::action("Documentation", Open).disabled(true),
                 MenuItem::separator(),
