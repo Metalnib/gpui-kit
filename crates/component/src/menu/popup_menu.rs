@@ -896,9 +896,11 @@ impl PopupMenu {
         self
     }
 
+    /// Builds an app menu's items, disabling what nothing handles, as a native menu validates on open.
     pub(super) fn with_menu_items<I>(
         mut self,
         items: impl IntoIterator<Item = I>,
+        context: Option<FocusHandle>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self
@@ -914,12 +916,16 @@ impl PopupMenu {
                     disabled,
                     ..
                 } => {
+                    // A context not drawn last frame answers false, even for global listeners.
+                    let handled = context.as_ref().is_some_and(|handle| {
+                        window.is_action_available_in(action.as_ref(), handle, cx)
+                    }) || window.is_action_available(action.as_ref(), cx);
                     // Every application menu action has a check state, so an
                     // unchecked one is not known to be an option.
                     self = self.item(
                         PopupMenuItem::new(name)
                             .action(action.boxed_clone())
-                            .disabled(disabled)
+                            .disabled(disabled || !handled)
                             .checked(checked),
                     )
                 }
@@ -927,8 +933,9 @@ impl PopupMenu {
                     self = self.separator();
                 }
                 MenuItem::Submenu(submenu) => {
+                    let context = context.clone();
                     self = self.submenu(submenu.name, window, cx, move |menu, window, cx| {
-                        menu.with_menu_items(submenu.items.clone(), window, cx)
+                        menu.with_menu_items(submenu.items.clone(), context.clone(), window, cx)
                     })
                 }
                 MenuItem::SystemMenu(_) => {}
