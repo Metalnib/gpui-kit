@@ -31,6 +31,10 @@ const SCROLL_TO_CHECKED_FRAMES: u8 = 4;
 /// menus, so this is the point at which a menu has to become one.
 const SCROLLABLE_ITEM_COUNT: usize = 20;
 
+/// The end padding of a scrolling menu, so no label sits under its scroll bar
+/// (the thumb stands 4px in and is up to 8px wide).
+const SCROLLBAR_ROOM: Pixels = px(12.);
+
 pub fn init(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("enter", Confirm { secondary: false }, Some(CONTEXT)),
@@ -532,6 +536,12 @@ impl PopupMenu {
     pub fn max_h(mut self, height: impl Into<Pixels>) -> Self {
         self.max_height = Some(height.into());
         self
+    }
+
+    /// Set the max height of a menu that is already built, as the app menu bar
+    /// does on every frame one of its menus is open.
+    pub(crate) fn set_max_h(&mut self, height: Pixels) {
+        self.max_height = Some(height);
     }
 
     /// Set the menu to be scrollable to show vertical scrollbar.
@@ -1806,7 +1816,8 @@ impl Render for PopupMenu {
                         None => this.max_w(rems(31.25)),
                     })
                     .when(self.scrollable, |this| {
-                        this.max_h(max_height)
+                        this.pr(SCROLLBAR_ROOM)
+                            .max_h(max_height)
                             .overflow_y_scroll()
                             .track_scroll(&self.scroll_handle)
                     })
