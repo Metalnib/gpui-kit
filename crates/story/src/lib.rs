@@ -1224,6 +1224,11 @@ impl Render for StoryRoot {
             .on_action(cx.listener(Self::on_action_select_theme))
             .on_action(cx.listener(Self::on_action_open_command_palette))
             .on_action(cx.listener(Self::on_action_toggle_search))
+            // Holding Alt underlines the app menu bar's mnemonics.
+            .on_modifiers_changed(cx.listener(|this, event: &ModifiersChangedEvent, _, cx| {
+                let bar = this.title_bar.read(cx).app_menu_bar.clone();
+                bar.update(cx, |bar, cx| bar.set_alt_held(event.modifiers.alt, cx));
+            }))
             .size_full()
             .child(
                 v_flex()
