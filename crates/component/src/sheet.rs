@@ -171,7 +171,8 @@ impl RenderOnce for Sheet {
                 frame_insets.left + frame_insets.right,
                 frame_insets.top + frame_insets.bottom,
             );
-        let top = cx.theme().sheet.margin_top;
+        let top =
+            cx.theme().sheet.margin_top + crate::root::WindowState::title_bar_offset(window, cx);
         let base_size = window.text_style().font_size;
         let rem_size = window.rem_size();
         let mut paddings = Edges::all(px(16.));
