@@ -21,7 +21,7 @@ use crate::{
 
 pub struct AppTitleBar {
     title: SharedString,
-    app_menu_bar: Entity<AppMenuBar>,
+    pub(crate) app_menu_bar: Entity<AppMenuBar>,
     font_size_selector: Entity<FontSizeSelector>,
     child: Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>,
     _subscriptions: Vec<Subscription>,
