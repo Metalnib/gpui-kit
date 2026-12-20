@@ -19,6 +19,7 @@ pub(crate) struct MenuItemElement {
     disabled: bool,
     danger: bool,
     selected: bool,
+    active_descendant: bool,
     checked: Option<bool>,
     on_click: Option<Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>>,
     on_hover: Option<Box<dyn Fn(&bool, &mut Window, &mut App) + 'static>>,
@@ -38,6 +39,7 @@ impl MenuItemElement {
             disabled: false,
             danger: false,
             selected: false,
+            active_descendant: false,
             checked: None,
             on_click: None,
             on_hover: None,
@@ -48,6 +50,12 @@ impl MenuItemElement {
     /// Set ListItem as the selected item style.
     pub(crate) fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
+        self
+    }
+
+    /// The focused menu keeps the keyboard focus; a screen reader reads this item.
+    pub(crate) fn active_descendant(mut self, active: bool) -> Self {
+        self.active_descendant = active;
         self
     }
 
@@ -139,6 +147,7 @@ impl RenderOnce for MenuItemElement {
                 this.aria_position_in_set(position).aria_size_of_set(size)
             })
             .aria_selected(self.selected)
+            .when(self.active_descendant, |this| this.aria_active_descendant())
             .when_some(self.checked, |this, checked| {
                 this.aria_toggled(if checked {
                     Toggled::True
