@@ -290,6 +290,11 @@ impl AppMenu {
 impl Render for AppMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_open = self.is_open(cx);
+        if !is_open {
+            // Moving to another title sends no dismiss: the next open builds the menu afresh.
+            self.popup_menu = None;
+            self._subscription = None;
+        }
 
         div()
             .id(self.ix)
