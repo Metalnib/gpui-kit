@@ -20,7 +20,7 @@ pub(crate) struct MenuItemElement {
     danger: bool,
     selected: bool,
     active_descendant: bool,
-    checked: Option<bool>,
+    toggled: Option<Toggled>,
     on_click: Option<Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>>,
     on_hover: Option<Box<dyn Fn(&bool, &mut Window, &mut App) + 'static>>,
     children: SmallVec<[AnyElement; 2]>,
@@ -40,7 +40,7 @@ impl MenuItemElement {
             danger: false,
             selected: false,
             active_descendant: false,
-            checked: None,
+            toggled: None,
             on_click: None,
             on_hover: None,
             children: SmallVec::new(),
@@ -66,11 +66,11 @@ impl MenuItemElement {
         self
     }
 
-    /// Set whether the menu item is checked, for assistive technology, or
-    /// `None` for an item that is not an option. The check mark itself is
-    /// drawn by the menu.
-    pub(crate) fn checked(mut self, checked: Option<bool>) -> Self {
-        self.checked = checked;
+    /// Make the item an option in the given state, a menu item checkbox for
+    /// assistive technology, or `None` for an item that is not an option. The
+    /// mark itself is drawn by the menu.
+    pub(crate) fn toggled(mut self, toggled: Option<Toggled>) -> Self {
+        self.toggled = toggled;
         self
     }
 
@@ -142,20 +142,19 @@ impl RenderOnce for MenuItemElement {
             .flex_row_dir(cx)
             .id(self.id)
             .test_support()
-            .when_some(self.role, |this, role| this.role(role))
+            .when_some(self.role, |this, role| {
+                this.role(match (role, self.toggled) {
+                    (Role::MenuItem, Some(_)) => Role::MenuItemCheckBox,
+                    (role, _) => role,
+                })
+            })
             .when_some(self.aria_label, |this, label| this.aria_label(label))
             .when_some(self.position, |this, (position, size)| {
                 this.aria_position_in_set(position).aria_size_of_set(size)
             })
             .aria_selected(self.selected)
             .when(self.active_descendant, |this| this.aria_active_descendant())
-            .when_some(self.checked, |this, checked| {
-                this.aria_toggled(if checked {
-                    Toggled::True
-                } else {
-                    Toggled::False
-                })
-            })
+            .when_some(self.toggled, |this, toggled| this.aria_toggled(toggled))
             .gap_x_1()
             .py_1()
             .px_2()

@@ -10,8 +10,8 @@ use gpui::{
     Action, Anchor, AnyElement, App, AppContext, AvailableSpace, Bounds, Context, DismissEvent,
     Edges, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement,
     KeyBinding, ParentElement, Pixels, Rems, Render, Role, ScrollHandle, SharedString,
-    StatefulInteractiveElement, Styled, WeakEntity, Window, anchored, canvas, deferred, div,
-    prelude::FluentBuilder, px, rems,
+    StatefulInteractiveElement, Styled, Toggled, WeakEntity, Window, anchored, canvas, deferred,
+    div, prelude::FluentBuilder, px, rems,
 };
 use gpui::{ClickEvent, Half, MenuItem, MouseDownEvent, Point, Subscription};
 use gpui_base::{LayoutDirection, LogicalStyledExt as _, TestSupportExt as _};
@@ -371,6 +371,9 @@ pub struct PopupMenu {
     /// Indexes of the items added as options that can be checked, so an
     /// unchecked one reports its state rather than reading as a command.
     checkable: HashSet<usize>,
+    /// Indexes of the options in the mixed state, added with
+    /// [`PopupMenu::item_with_toggled`]: they show a dash, not a check.
+    mixed: HashSet<usize>,
 
     /// The parent menu of this menu, if this is a submenu
     parent_menu: Option<WeakEntity<Self>>,
@@ -425,6 +428,7 @@ impl PopupMenu {
             max_height: None,
             check_side: Side::Left,
             checkable: HashSet::new(),
+            mixed: HashSet::new(),
             bounds: Bounds::default(),
             scrollable: false,
             scroll_to_checked_frames: SCROLL_TO_CHECKED_FRAMES,
@@ -837,6 +841,24 @@ impl PopupMenu {
         self
     }
 
+    /// Add a menu item that is an option in the given state: a check for
+    /// [`Toggled::True`], a dash for [`Toggled::Mixed`] (some of a selection
+    /// has it), and no mark for [`Toggled::False`]. Assistive technology hears
+    /// a menu item checkbox in that state, unchecked ones included.
+    ///
+    /// The state replaces the item's [`PopupMenuItem::checked`]; only
+    /// [`PopupMenuItem::Item`] and [`PopupMenuItem::ElementItem`] can be options.
+    pub fn item_with_toggled(mut self, item: impl Into<PopupMenuItem>, toggled: Toggled) -> Self {
+        let ix = self.menu_items.len();
+        self.checkable.insert(ix);
+        if toggled == Toggled::Mixed {
+            self.mixed.insert(ix);
+        }
+        self.menu_items
+            .push(item.into().checked(toggled == Toggled::True));
+        self
+    }
+
     /// Replace all menu items by re-running a builder on this menu, keeping its
     /// identity (focus, parent menu, layer priority).
     ///
@@ -866,6 +888,7 @@ impl PopupMenu {
         menu.menu_items.clear();
         menu.selected_index = None;
         menu.checkable.clear();
+        menu.mixed.clear();
         // The measurements went with the items: let a checked item in the new
         // content be scrolled to, even if the old content spent the frames.
         menu.scroll_to_checked_frames = SCROLL_TO_CHECKED_FRAMES;
@@ -1049,6 +1072,18 @@ impl PopupMenu {
             let parent = self.parent_menu.as_ref()?.upgrade()?;
             parent.read(cx).resolved_action_context(cx)
         })
+    }
+
+    /// The state the item at `ix` reports and marks: `None` for an item that is
+    /// not an option.
+    fn toggled(&self, ix: usize, item: &PopupMenuItem) -> Option<Toggled> {
+        if self.mixed.contains(&ix) {
+            Some(Toggled::Mixed)
+        } else if item.is_checked() {
+            Some(Toggled::True)
+        } else {
+            self.checkable.contains(&ix).then_some(Toggled::False)
+        }
     }
 
     fn set_selected_index(&mut self, ix: usize, cx: &mut Context<Self>) {
@@ -1355,7 +1390,7 @@ impl PopupMenu {
 
     fn render_icon(
         has_icon: bool,
-        checked: bool,
+        check: Option<IconName>,
         icon: Option<Icon>,
         _: &mut Window,
         _: &mut Context<Self>,
@@ -1366,8 +1401,8 @@ impl PopupMenu {
 
         let icon = if let Some(icon) = icon {
             icon
-        } else if checked {
-            Icon::new(IconName::Check)
+        } else if let Some(check) = check {
+            Icon::new(check)
         } else {
             Icon::empty()
         };
@@ -1384,12 +1419,16 @@ impl PopupMenu {
         cx: &mut Context<Self>,
     ) -> MenuItemElement {
         let has_left_icon = options.has_left_icon;
-        let is_left_check = options.check_side.is_left() && item.is_checked();
-        let right_check_icon = if options.check_side.is_right() && item.is_checked() {
-            Some(Icon::new(IconName::Check).xsmall())
-        } else {
-            None
+        let toggled = self.toggled(ix, item);
+        let check_icon = match toggled {
+            Some(Toggled::True) => Some(IconName::Check),
+            Some(Toggled::Mixed) => Some(IconName::Minus),
+            _ => None,
         };
+        let is_left_check = check_icon.clone().filter(|_| options.check_side.is_left());
+        let right_check_icon = check_icon
+            .filter(|_| options.check_side.is_right())
+            .map(|icon| Icon::new(icon).xsmall());
 
         let selected = self.selected_index == Some(ix);
         const EDGE_PADDING: Pixels = px(4.);
@@ -1450,9 +1489,7 @@ impl PopupMenu {
                 cx.notify();
             }))
             .when_some(item.a11y_label(), |this, label| this.aria_label(label))
-            .checked(
-                (item.is_checked() || self.checkable.contains(&ix)).then(|| item.is_checked()),
-            );
+            .toggled(toggled);
 
         match item {
             PopupMenuItem::Separator => this
@@ -1471,7 +1508,7 @@ impl PopupMenu {
                         .cursor_default()
                         .items_center()
                         .gap_x_1()
-                        .children(Self::render_icon(has_left_icon, false, None, window, cx))
+                        .children(Self::render_icon(has_left_icon, None, None, window, cx))
                         .child(div().flex_1().child(label.clone())),
                 )
             }
@@ -1616,7 +1653,7 @@ impl PopupMenu {
                         .gap_x_1()
                         .children(Self::render_icon(
                             has_left_icon,
-                            false,
+                            None,
                             icon.clone(),
                             window,
                             cx,
@@ -1777,7 +1814,8 @@ impl Render for PopupMenu {
         let has_left_icon = self
             .menu_items
             .iter()
-            .any(|item| item.has_left_icon(self.check_side));
+            .any(|item| item.has_left_icon(self.check_side))
+            || (self.check_side.is_left() && !self.mixed.is_empty());
 
         let options = RenderOptions {
             has_left_icon,
