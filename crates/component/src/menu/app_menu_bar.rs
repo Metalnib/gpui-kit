@@ -204,9 +204,10 @@ impl AppMenu {
             None => {
                 let items = self.menu.items.clone();
                 let name = self.name.clone();
+                let context = action_context.clone();
                 let popup_menu = PopupMenu::build(window, cx, |menu, window, cx| {
                     menu.accessibility_label(name)
-                        .with_menu_items(items, window, cx)
+                        .with_menu_items(items, context, window, cx)
                 });
                 popup_menu.update(cx, |menu, cx| {
                     menu.set_action_context(action_context.clone(), cx);
@@ -486,6 +487,34 @@ mod tests {
                 bar.menus.len(),
                 2,
                 "the reload applies once the menu closes"
+            );
+        });
+    }
+
+    #[cfg(feature = "test-support")]
+    #[gpui::test]
+    fn a_bar_menu_disables_what_nothing_handles(cx: &mut TestAppContext) {
+        let (bar, cx) = open_bar(&["File"], cx);
+        bar.update_in(cx, |bar, window, cx| {
+            bar.set_selected_index(Some(0), window, cx)
+        });
+        redraw(cx);
+        cx.update(|window, _| {
+            let item = |label: &str| {
+                gpui_base::test_support::snapshots(window)
+                    .into_iter()
+                    .find(|item| item.role() == Some(Role::MenuItem) && item.label() == Some(label))
+                    .unwrap_or_else(|| panic!("{label} is drawn"))
+            };
+            assert_ne!(
+                item("Handled").disabled(),
+                Some(true),
+                "the focus handles it"
+            );
+            assert_eq!(
+                item("Unhandled").disabled(),
+                Some(true),
+                "nothing handles it"
             );
         });
     }
