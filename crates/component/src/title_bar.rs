@@ -11,9 +11,9 @@ use gpui::Subscription;
 use gpui::{
     AnyElement, App, Background, ClickEvent, Context, Corners, Decorations, DefiniteLength, Hsla,
     InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Render, RenderOnce, Rgba,
-    Role, StatefulInteractiveElement as _, StyleRefinement, Styled, TitlebarOptions, Window,
-    WindowButton, WindowButtonLayout, WindowControlArea, WindowOptions, div, linear_color_stop,
-    linear_gradient, prelude::FluentBuilder as _, px, rems,
+    Role, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, TitlebarOptions,
+    Window, WindowButton, WindowButtonLayout, WindowControlArea, WindowOptions, div,
+    linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px, rems,
 };
 use gpui_base::TestSupportExt as _;
 use rust_i18n::t;
@@ -119,6 +119,61 @@ impl CaptionButtons {
     }
 }
 
+/// What assistive technology calls the window controls the title bar draws on
+/// Windows and Linux, for an app that names them in its own words.
+///
+/// The default takes each name from the kit's locale (`TitleBar.minimize` and
+/// the others), as the controls do without [`TitleBar::caption_names`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CaptionNames {
+    /// The minimize button.
+    pub minimize: SharedString,
+    /// The maximize button.
+    pub maximize: SharedString,
+    /// The maximize button of a maximized window.
+    pub restore: SharedString,
+    /// The close button.
+    pub close: SharedString,
+}
+
+impl Default for CaptionNames {
+    fn default() -> Self {
+        Self {
+            minimize: t!("TitleBar.minimize").to_string().into(),
+            maximize: t!("TitleBar.maximize").to_string().into(),
+            restore: t!("TitleBar.restore").to_string().into(),
+            close: t!("TitleBar.close").to_string().into(),
+        }
+    }
+}
+
+impl CaptionNames {
+    /// Set the name of the minimize button.
+    pub fn with_minimize(mut self, name: impl Into<SharedString>) -> Self {
+        self.minimize = name.into();
+        self
+    }
+
+    /// Set the name of the maximize button.
+    pub fn with_maximize(mut self, name: impl Into<SharedString>) -> Self {
+        self.maximize = name.into();
+        self
+    }
+
+    /// Set the name of the maximize button of a maximized window.
+    pub fn with_restore(mut self, name: impl Into<SharedString>) -> Self {
+        self.restore = name.into();
+        self
+    }
+
+    /// Set the name of the close button.
+    pub fn with_close(mut self, name: impl Into<SharedString>) -> Self {
+        self.close = name.into();
+        self
+    }
+}
+
 /// TitleBar used to customize the appearance of the title bar.
 ///
 /// We can put some elements inside the title bar.
@@ -129,6 +184,7 @@ pub struct TitleBar {
     on_close_window: Option<Rc<Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>>>,
     window_controls: bool,
     caption_buttons: Option<CaptionButtons>,
+    caption_names: Option<CaptionNames>,
 }
 
 impl TitleBar {
@@ -140,6 +196,7 @@ impl TitleBar {
             on_close_window: None,
             window_controls: true,
             caption_buttons: None,
+            caption_names: None,
         }
     }
 
@@ -148,6 +205,14 @@ impl TitleBar {
     /// interface text size. macOS draws its own.
     pub fn caption_buttons(mut self, buttons: CaptionButtons) -> Self {
         self.caption_buttons = Some(buttons);
+        self
+    }
+
+    /// Set the names assistive technology reads for the window controls on
+    /// Windows and Linux, in place of the kit's locale, for an app that has its
+    /// own words and languages.
+    pub fn caption_names(mut self, names: CaptionNames) -> Self {
+        self.caption_names = Some(names);
         self
     }
 
@@ -287,6 +352,16 @@ impl ControlIcon {
         }
     }
 
+    /// The name the app gave the button.
+    fn name_in(&self, names: &CaptionNames) -> SharedString {
+        match self {
+            Self::Minimize => names.minimize.clone(),
+            Self::Restore => names.restore.clone(),
+            Self::Maximize => names.maximize.clone(),
+            Self::Close { .. } => names.close.clone(),
+        }
+    }
+
     /// The name assistive technology reads for the button, which has only an
     /// icon.
     fn label(&self) -> String {
@@ -373,6 +448,7 @@ struct WindowControl {
     /// the hover and active backgrounds.
     corner_radii: Corners<Pixels>,
     size: Option<CaptionButtons>,
+    names: Option<CaptionNames>,
 }
 
 impl RenderOnce for WindowControl {
@@ -394,7 +470,10 @@ impl RenderOnce for WindowControl {
             .id(icon.id())
             .test_support()
             .role(Role::Button)
-            .aria_label(icon.label())
+            .aria_label(match &self.names {
+                Some(names) => icon.name_in(names),
+                None => icon.label().into(),
+            })
             .flex()
             .w(size.map_or(TITLE_BAR_HEIGHT, |size| size.width))
             .map(|this| match size {
@@ -492,6 +571,7 @@ struct WindowControls {
     corner_radii: Corners<Pixels>,
     on_close_window: Option<Rc<Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>>>,
     size: Option<CaptionButtons>,
+    names: Option<CaptionNames>,
 }
 
 impl RenderOnce for WindowControls {
@@ -543,6 +623,7 @@ impl RenderOnce for WindowControls {
                         },
                         corner_radii: control_corner_radii(ix, count, self.corner_radii, rtl),
                         size: self.size,
+                        names: self.names.clone(),
                     }),
             )
     }
@@ -710,6 +791,7 @@ impl RenderOnce for TitleBar {
                         corner_radii: start_corner,
                         on_close_window: self.on_close_window.clone(),
                         size: self.caption_buttons,
+                        names: self.caption_names.clone(),
                     })
                 })
                 .child(
@@ -755,6 +837,7 @@ impl RenderOnce for TitleBar {
                         corner_radii: end_corner,
                         on_close_window: self.on_close_window,
                         size: self.caption_buttons,
+                        names: self.caption_names,
                     })
                 }),
         )
