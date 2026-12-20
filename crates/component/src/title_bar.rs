@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui_base::{LayoutDirection, LogicalStyledExt as _};
 
 use crate::{
-    ActiveTheme, Icon, IconName, InteractiveElementExt as _, Sizable as _, StyledExt, h_flex,
+    ActiveTheme, Icon, IconName, InteractiveElementExt as _, Sizable as _, Size, StyledExt, h_flex,
 };
 #[cfg(target_os = "linux")]
 use gpui::Subscription;
@@ -41,6 +41,53 @@ fn default_title_bar_background(title_bar: Hsla, background: Hsla) -> Background
     )
 }
 
+/// The size of the window controls (minimize, maximize, close) that the title
+/// bar draws on Windows and Linux, for an app that sizes them itself.
+///
+/// Without [`TitleBar::caption_buttons`] a control is [`TITLE_BAR_HEIGHT`] wide,
+/// as tall as the bar, with a rem-sized icon that follows the interface text
+/// size rather than the bar.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct CaptionButtons {
+    /// The width of each control, default [`TITLE_BAR_HEIGHT`].
+    pub width: Pixels,
+    /// The height of each control, usually the bar's, default [`TITLE_BAR_HEIGHT`].
+    pub height: Pixels,
+    /// The side of the control's glyph, default 14px.
+    pub glyph: Pixels,
+}
+
+impl Default for CaptionButtons {
+    fn default() -> Self {
+        Self {
+            width: TITLE_BAR_HEIGHT,
+            height: TITLE_BAR_HEIGHT,
+            glyph: px(14.),
+        }
+    }
+}
+
+impl CaptionButtons {
+    /// Set the width of each control.
+    pub fn with_width(mut self, width: Pixels) -> Self {
+        self.width = width;
+        self
+    }
+
+    /// Set the height of each control.
+    pub fn with_height(mut self, height: Pixels) -> Self {
+        self.height = height;
+        self
+    }
+
+    /// Set the side of the controls' glyphs.
+    pub fn with_glyph(mut self, glyph: Pixels) -> Self {
+        self.glyph = glyph;
+        self
+    }
+}
+
 /// TitleBar used to customize the appearance of the title bar.
 ///
 /// We can put some elements inside the title bar.
@@ -50,6 +97,7 @@ pub struct TitleBar {
     children: SmallVec<[AnyElement; 1]>,
     on_close_window: Option<Rc<Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>>>,
     window_controls: bool,
+    caption_buttons: Option<CaptionButtons>,
 }
 
 impl TitleBar {
@@ -60,7 +108,16 @@ impl TitleBar {
             children: SmallVec::new(),
             on_close_window: None,
             window_controls: true,
+            caption_buttons: None,
         }
+    }
+
+    /// Set the size of the window controls the title bar draws on Windows and
+    /// Linux, in pixels, so they follow the app's own sizing rather than the
+    /// interface text size. macOS draws its own.
+    pub fn caption_buttons(mut self, buttons: CaptionButtons) -> Self {
+        self.caption_buttons = Some(buttons);
+        self
     }
 
     /// Set whether the title bar draws the minimize, maximize and close buttons on
@@ -268,6 +325,7 @@ struct WindowControl {
     /// children to a rectangle, so the title bar's rounding does not reach
     /// the hover and active backgrounds.
     corner_radii: Corners<Pixels>,
+    size: Option<CaptionButtons>,
 }
 
 impl RenderOnce for WindowControl {
@@ -283,6 +341,7 @@ impl RenderOnce for WindowControl {
             ControlIcon::Close { on_close_window } => on_close_window.clone(),
             _ => None,
         };
+        let size = self.size;
 
         div()
             .id(icon.id())
@@ -290,8 +349,11 @@ impl RenderOnce for WindowControl {
             .role(Role::Button)
             .aria_label(icon.label())
             .flex()
-            .w(TITLE_BAR_HEIGHT)
-            .h_full()
+            .w(size.map_or(TITLE_BAR_HEIGHT, |size| size.width))
+            .map(|this| match size {
+                Some(size) => this.h(size.height),
+                None => this.h_full(),
+            })
             .flex_shrink_0()
             .justify_center()
             .content_center()
@@ -327,7 +389,10 @@ impl RenderOnce for WindowControl {
                     }
                 })
             })
-            .child(Icon::new(icon.icon()).small())
+            .child(match size {
+                Some(size) => Icon::new(icon.icon()).with_size(Size::Size(size.glyph)),
+                None => Icon::new(icon.icon()).small(),
+            })
     }
 }
 
@@ -365,6 +430,7 @@ struct WindowControls {
     /// edge of the title bar, its top-right radius at the right edge.
     corner_radii: Corners<Pixels>,
     on_close_window: Option<Rc<Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>>>,
+    size: Option<CaptionButtons>,
 }
 
 impl RenderOnce for WindowControls {
@@ -415,6 +481,7 @@ impl RenderOnce for WindowControls {
                             WindowButton::Close => ControlIcon::close(self.on_close_window.clone()),
                         },
                         corner_radii: control_corner_radii(ix, count, self.corner_radii, rtl),
+                        size: self.size,
                     }),
             )
     }
@@ -581,6 +648,7 @@ impl RenderOnce for TitleBar {
                         buttons: button_layout.left,
                         corner_radii: start_corner,
                         on_close_window: self.on_close_window.clone(),
+                        size: self.caption_buttons,
                     })
                 })
                 .child(
@@ -625,6 +693,7 @@ impl RenderOnce for TitleBar {
                         buttons: button_layout.right,
                         corner_radii: end_corner,
                         on_close_window: self.on_close_window,
+                        size: self.caption_buttons,
                     })
                 }),
         )
