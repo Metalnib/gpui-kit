@@ -6,7 +6,7 @@ use crate::{
     notification::Notification,
     sheet::Sheet,
 };
-use gpui::{App, ElementId, Entity, Window};
+use gpui::{App, ElementId, Entity, Pixels, Window};
 use std::rc::Rc;
 
 /// Extension trait for [`Window`] to add dialog, sheet .. functionality.
@@ -36,6 +36,15 @@ pub trait WindowExt: Sized {
 
     /// Closes the active Sheet.
     fn close_sheet(&mut self, cx: &mut App);
+
+    /// Sets the height of this window's title bar when it is not
+    /// [`crate::TITLE_BAR_HEIGHT`], so a dialog's backdrop dismisses only below
+    /// it and sheets and notifications open below it.
+    ///
+    /// The default does nothing; [`Window`]'s implementation records it.
+    fn set_title_bar_height(&mut self, height: Pixels, cx: &mut App) {
+        let _ = (height, cx);
+    }
 
     /// Opens a Dialog.
     ///
@@ -168,6 +177,15 @@ impl WindowExt for Window {
     #[inline]
     fn has_active_sheet(&mut self, cx: &mut App) -> bool {
         WindowState::read(self, cx).active_sheet.is_some()
+    }
+
+    fn set_title_bar_height(&mut self, height: Pixels, cx: &mut App) {
+        WindowState::update(self, cx, |state, _, cx| {
+            if state.title_bar_height != height {
+                state.title_bar_height = height;
+                cx.notify();
+            }
+        })
     }
 
     #[inline]
