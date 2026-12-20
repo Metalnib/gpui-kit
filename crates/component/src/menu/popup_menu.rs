@@ -1401,6 +1401,8 @@ impl PopupMenu {
             .rounded(radius)
             .items_center()
             .selected(selected)
+            // Only the focused menu claims it, so an open submenu makes no second claim.
+            .active_descendant(selected && self.focus_handle.is_focused(window))
             .on_hover(cx.listener(move |this, hovered, window, cx| {
                 // A disabled row is not an interaction target: selecting it
                 // would open its submenu and let the arrow keys enter it.
