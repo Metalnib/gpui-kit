@@ -95,6 +95,7 @@ pub(crate) struct WindowState {
     pending_focus_restore: Option<WeakFocusHandle>,
     /// Source of stable dialog identities, including their rendered subtrees.
     next_dialog_id: usize,
+    pub(crate) title_bar_height: Pixels,
     _focus_lost: Subscription,
 }
 
@@ -184,6 +185,7 @@ impl WindowState {
             sheet_size: None,
             pending_focus_restore: None,
             next_dialog_id: 0,
+            title_bar_height: crate::TITLE_BAR_HEIGHT,
             _focus_lost: cx.on_focus_lost(window, Self::restore_modal_focus),
         }
     }
@@ -225,6 +227,15 @@ impl WindowState {
             .find(|dialog| !dialog.closing)
             .map(|dialog| &dialog.focus_handle)
             .or_else(|| self.active_sheet.as_ref().map(|sheet| &sheet.focus_handle))
+    }
+
+    pub(crate) fn title_bar_height(window: &Window, cx: &App) -> Pixels {
+        Self::try_read(window, cx).map_or(crate::TITLE_BAR_HEIGHT, |state| state.title_bar_height)
+    }
+
+    /// The theme's top margins assume the default bar, so they add how far this one differs.
+    pub(crate) fn title_bar_offset(window: &Window, cx: &App) -> Pixels {
+        Self::title_bar_height(window, cx) - crate::TITLE_BAR_HEIGHT
     }
 
     pub(crate) fn entity(window: &Window, cx: &App) -> Option<Entity<Self>> {

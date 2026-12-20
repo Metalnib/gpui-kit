@@ -1050,8 +1050,9 @@ impl Render for NotificationList {
     ) -> impl IntoElement {
         let size = window.fully_visible_bounds().size;
         let settings = &cx.theme().notification;
-        let (placement, margins, width) =
+        let (placement, mut margins, width) =
             (settings.placement, settings.margins.clone(), settings.width);
+        margins.top += crate::root::WindowState::title_bar_offset(window, cx);
 
         let groups = self.grouped(cx);
         self.stacks
@@ -1890,6 +1891,46 @@ mod tests {
                 remaining.contains(&NotificationId::from(TypeId::of::<BarKind>())),
                 "the notification pushed from on_close should be mounted: {remaining:?}"
             );
+        });
+    }
+
+    #[cfg(feature = "test-support")]
+    #[gpui::test]
+    fn a_notification_opens_below_a_taller_title_bar(cx: &mut TestAppContext) {
+        use crate::WindowExt as _;
+
+        struct Empty;
+
+        impl Render for Empty {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().size_full()
+            }
+        }
+
+        cx.update(|cx| {
+            crate::init(cx);
+            cx.set_reduce_motion(true);
+        });
+        let window = cx.update(|cx| {
+            cx.open_window(Default::default(), |window, cx| {
+                let view = cx.new(|_| Empty);
+                cx.new(|cx| crate::Root::new(view, window, cx))
+            })
+        });
+        let window = cx.foreground_executor().block_test(window).unwrap();
+        let cx = &mut VisualTestContext::from_window(window.into(), cx);
+        cx.update(|window, cx| {
+            window.set_title_bar_height(px(60.), cx);
+            window.push_notification(Notification::info("Saved").autohide(false), cx);
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let toast = gpui_base::test_support::snapshots(window)
+                .into_iter()
+                .find(|node| node.role() == Some(gpui::Role::Alert))
+                .expect("the notification is drawn");
+            assert!(toast.bounds().top() >= px(60.), "{:?}", toast.bounds());
         });
     }
 }
