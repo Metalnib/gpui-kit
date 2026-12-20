@@ -585,6 +585,9 @@ impl RenderOnce for TitleBar {
                         .justify_between()
                         .flex_shrink_0()
                         .flex_1()
+                        // Else a child wider than the window pushes the controls out of it.
+                        .min_w_0()
+                        .overflow_hidden()
                         .when(!is_web, |this| {
                             this.window_control_area(WindowControlArea::Drag)
                                 .when(is_linux && window.is_fullscreen(), |this| {
@@ -923,5 +926,41 @@ mod tests {
                 linear_color_stop(title_bar, 1.),
             )
         );
+    }
+
+    #[cfg(feature = "test-support")]
+    #[gpui::test]
+    fn a_wide_child_leaves_the_window_controls_inside_the_window(cx: &mut TestAppContext) {
+        use gpui::ElementId;
+
+        struct WideBar;
+
+        impl Render for WideBar {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                TitleBar::new().child(div().flex_shrink_0().w(px(4000.)).child("wide"))
+            }
+        }
+
+        cx.update(crate::init);
+        let window = cx.update(|cx| {
+            cx.open_window(Default::default(), |window, cx| {
+                let view = cx.new(|_| WideBar);
+                cx.new(|cx| crate::Root::new(view, window, cx))
+            })
+        });
+        let window = cx.foreground_executor().block_test(window).unwrap();
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let controls =
+                gpui_base::test_support::find(window, &[], &ElementId::from("window-controls"))
+                    .expect("the window controls are drawn");
+            assert!(
+                controls.bounds().right() <= window.viewport_size().width,
+                "{:?} is outside a window {} wide",
+                controls.bounds(),
+                window.viewport_size().width
+            );
+        });
     }
 }
