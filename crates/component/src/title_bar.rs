@@ -111,12 +111,13 @@ impl TitleBar {
     }
 
     /// Add custom for close window event, default is None, then click X button will call `window.remove_window()`.
-    /// Linux only, this will do nothing on other platforms.
+    /// Linux and Windows only, this will do nothing on other platforms. On Windows
+    /// it runs for a mouse click, a screen reader's press and the keyboard alike.
     pub fn on_close_window(
         mut self,
         f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        if cfg!(target_os = "linux") {
+        if cfg!(any(target_os = "linux", target_os = "windows")) {
             self.on_close_window = Some(Rc::new(Box::new(f)));
         }
         self
@@ -125,8 +126,8 @@ impl TitleBar {
 
 // The Windows control buttons have a fixed width of 35px.
 //
-// We don't need implementation the click event for the control buttons.
-// If user clicked in the bounds, the window event will be triggered.
+// On Windows a click reaches the button through the window's non-client hit
+// test, and the button's `on_click` acts on it, as on Linux.
 #[derive(Clone)]
 enum ControlIcon {
     Minimize,
@@ -307,7 +308,11 @@ impl RenderOnce for WindowControl {
                     window.prevent_default();
                     cx.stop_propagation();
                 })
-                .on_click(move |_, window, cx| {
+            })
+            // Windows mouse clicks arrive here too (as non-client messages), as do a screen reader
+            // and the keyboard; stopping propagation keeps the platform from acting a second time.
+            .when(is_linux || is_windows, |this| {
+                this.on_click(move |_, window, cx| {
                     cx.stop_propagation();
                     match clicked {
                         ControlIcon::Minimize => window.minimize_window(),
