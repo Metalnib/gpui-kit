@@ -44,6 +44,9 @@ const SUBMENU_WINDOW_MARGIN: Pixels = px(4.);
 /// After a longer pause, the next letter starts a new prefix.
 pub(crate) const TYPE_SELECT_TIMEOUT: Duration = Duration::from_secs(1);
 
+/// A scrolling menu's end padding: the thumb stands 4px in and is up to 8px wide.
+const SCROLLBAR_ROOM: Pixels = px(12.);
+
 pub fn init(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("enter", Confirm { secondary: false }, Some(CONTEXT)),
@@ -578,6 +581,11 @@ impl PopupMenu {
     pub fn max_h(mut self, height: impl Into<Pixels>) -> Self {
         self.max_height = Some(height.into());
         self
+    }
+
+    /// Cap a built menu, as the app menu bar does on every frame one is open.
+    pub(crate) fn set_max_h(&mut self, height: Pixels) {
+        self.max_height = Some(height);
     }
 
     /// Set whether the menu stops at half the window's height by default and
@@ -2046,6 +2054,7 @@ impl Render for PopupMenu {
                         Some(max_width) => this.max_w(max_width),
                         None => this.max_w(rems(31.25)),
                     })
+                    .when(self.scrollable, |this| this.pr(SCROLLBAR_ROOM))
                     .when_some(height_limit, |this, height| this.max_h(height))
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll_handle)
