@@ -1,4 +1,5 @@
 use std::rc::Rc;
+use std::sync::OnceLock;
 
 use gpui_base::{LayoutDirection, LogicalStyledExt as _};
 
@@ -19,6 +20,34 @@ use rust_i18n::t;
 use smallvec::SmallVec;
 
 pub const TITLE_BAR_HEIGHT: Pixels = px(34.);
+
+/// Windows 11's caption font first; Windows 10's Segoe MDL2 Assets shares its code points.
+const CAPTION_FONTS: [&str; 2] = ["Segoe Fluent Icons", "Segoe MDL2 Assets"];
+const GLYPH_MINIMIZE: char = '\u{E921}';
+const GLYPH_MAXIMIZE: char = '\u{E922}';
+const GLYPH_RESTORE: char = '\u{E923}';
+const GLYPH_CLOSE: char = '\u{E8BB}';
+/// The glyph side Windows 11 draws its caption buttons at.
+const WINDOWS_GLYPH: Pixels = px(10.);
+/// The hover red of the Windows 11 close button, in both light and dark.
+const WINDOWS_CLOSE_RED: u32 = 0xC42B1C;
+
+fn caption_font(cx: &App) -> &'static str {
+    static FAMILY: OnceLock<&'static str> = OnceLock::new();
+    FAMILY.get_or_init(|| {
+        let text_system = cx.text_system();
+        CAPTION_FONTS
+            .into_iter()
+            .find(|name| {
+                let id = text_system.resolve_font(&gpui::font(*name));
+                // A missing family resolves to a fallback, not recorded under its name.
+                text_system
+                    .get_font_for_id(id)
+                    .is_some_and(|font| font.family.as_ref() == *name)
+            })
+            .unwrap_or(CAPTION_FONTS[1])
+    })
+}
 #[cfg(target_os = "macos")]
 const TITLE_BAR_LEFT_PADDING: Pixels = px(80.);
 #[cfg(not(target_os = "macos"))]
@@ -49,7 +78,7 @@ pub struct CaptionButtons {
     pub width: Pixels,
     /// Each control's height, default [`TITLE_BAR_HEIGHT`].
     pub height: Pixels,
-    /// The side of each control's icon, default 14 px.
+    /// The side of each control's glyph, default 14 px (10 px on Windows, which draws Segoe's).
     pub glyph: Pixels,
 }
 
@@ -58,7 +87,11 @@ impl Default for CaptionButtons {
         Self {
             width: TITLE_BAR_HEIGHT,
             height: TITLE_BAR_HEIGHT,
-            glyph: px(14.),
+            glyph: if cfg!(target_os = "windows") {
+                WINDOWS_GLYPH
+            } else {
+                px(14.)
+            },
         }
     }
 }
@@ -266,6 +299,15 @@ impl ControlIcon {
         }
     }
 
+    fn glyph(&self) -> char {
+        match self {
+            Self::Minimize => GLYPH_MINIMIZE,
+            Self::Restore => GLYPH_RESTORE,
+            Self::Maximize => GLYPH_MAXIMIZE,
+            Self::Close { .. } => GLYPH_CLOSE,
+        }
+    }
+
     fn window_control_area(&self) -> WindowControlArea {
         match self {
             Self::Minimize => WindowControlArea::Min,
@@ -280,7 +322,9 @@ impl ControlIcon {
 
     #[inline]
     fn hover_fg(&self, cx: &App) -> Hsla {
-        if self.is_close() {
+        if self.is_close() && cfg!(target_os = "windows") {
+            gpui::white()
+        } else if self.is_close() {
             cx.theme().danger_foreground
         } else {
             cx.theme().secondary_foreground
@@ -289,7 +333,9 @@ impl ControlIcon {
 
     #[inline]
     fn hover_bg(&self, cx: &App) -> Hsla {
-        if self.is_close() {
+        if self.is_close() && cfg!(target_os = "windows") {
+            gpui::rgb(WINDOWS_CLOSE_RED).into()
+        } else if self.is_close() {
             cx.theme().danger
         } else {
             cx.theme().secondary_hover
@@ -298,7 +344,9 @@ impl ControlIcon {
 
     #[inline]
     fn active_bg(&self, cx: &mut App) -> Hsla {
-        if self.is_close() {
+        if self.is_close() && cfg!(target_os = "windows") {
+            Hsla::from(gpui::rgb(WINDOWS_CLOSE_RED)).opacity(0.9)
+        } else if self.is_close() {
             cx.theme().danger_active
         } else {
             cx.theme().secondary_active
@@ -384,9 +432,22 @@ impl RenderOnce for WindowControl {
                     }
                 })
             })
-            .child(match size {
-                Some(size) => Icon::new(icon.icon()).with_size(Size::Size(size.glyph)),
-                None => Icon::new(icon.icon()).small(),
+            .map(|this| {
+                if is_windows {
+                    let glyph = size.map_or(WINDOWS_GLYPH, |size| size.glyph);
+                    this.child(
+                        div()
+                            .font_family(caption_font(cx))
+                            .text_size(glyph)
+                            .line_height(glyph)
+                            .child(icon.glyph().to_string()),
+                    )
+                } else {
+                    this.child(match size {
+                        Some(size) => Icon::new(icon.icon()).with_size(Size::Size(size.glyph)),
+                        None => Icon::new(icon.icon()).small(),
+                    })
+                }
             })
     }
 }
