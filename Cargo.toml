@@ -199,8 +199,8 @@ ignored = ["log", "anyhow", "serde"]
 # vipera: build on Zed's GPUI main through Metalnib/gpui's `vipera` branch, which still declares 0.3.0. Only this workspace
 # sees this table; an app that uses the kit patches the same crates itself.
 [patch.crates-io]
-gpui = { git = "https://github.com/Metalnib/gpui", rev = "7f751b9138d49076cd475085dfb946290a70dead" }
-gpui_platform = { git = "https://github.com/Metalnib/gpui", rev = "7f751b9138d49076cd475085dfb946290a70dead" }
-gpui_platform_apple = { git = "https://github.com/Metalnib/gpui", rev = "7f751b9138d49076cd475085dfb946290a70dead" }
-gpui_platform_web = { git = "https://github.com/Metalnib/gpui", rev = "7f751b9138d49076cd475085dfb946290a70dead" }
-gpui_sum_tree = { git = "https://github.com/Metalnib/gpui", rev = "7f751b9138d49076cd475085dfb946290a70dead" }
+gpui = { git = "https://github.com/Metalnib/gpui", rev = "e7ff9ca5e912c512255bbe6d07036e78c7c1e0b5" }
+gpui_platform = { git = "https://github.com/Metalnib/gpui", rev = "e7ff9ca5e912c512255bbe6d07036e78c7c1e0b5" }
+gpui_platform_apple = { git = "https://github.com/Metalnib/gpui", rev = "e7ff9ca5e912c512255bbe6d07036e78c7c1e0b5" }
+gpui_platform_web = { git = "https://github.com/Metalnib/gpui", rev = "e7ff9ca5e912c512255bbe6d07036e78c7c1e0b5" }
+gpui_sum_tree = { git = "https://github.com/Metalnib/gpui", rev = "e7ff9ca5e912c512255bbe6d07036e78c7c1e0b5" }
